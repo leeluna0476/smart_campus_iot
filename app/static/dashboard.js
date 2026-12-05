@@ -1,0 +1,451 @@
+"use strict";
+
+const fieldsByType = {
+  env: ["temperature", "humidity"],
+  co2: ["co2"],
+  occupancy: ["count", "capacity"],
+  door: ["state"],
+  power: ["power", "energy"],
+  imu: ["ax", "ay", "az", "gx", "gy", "gz"],
+  vent: ["state", "power"],
+};
+const stateLabels = { door: ["closed", "open"], vent: ["off", "on"] };
+const alertLabels = {
+  overheat: "과열", co2_high: "CO₂ 급증", overload: "전력 과부하",
+  over_capacity: "정원 초과", door_open_long: "문 열림 지속", fall: "낙상",
+};
+const rooms = new Map();
+const devices = new Map();
+const alertNodes = new Map();
+const ui = Object.fromEntries(
+  ["login", "login-error", "session", "prefix", "role", "logout", "dashboard",
+   "connection", "alerts", "no-alerts", "no-devices", "rooms"].map(id => [id, document.getElementById(id)]),
+);
+const clock = new Intl.DateTimeFormat("ko-KR", {
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+});
+const values = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 });
+let session;
+let serverClock = Date.now() - performance.now();
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function showTime(element, timestamp) {
+  element.textContent = timestamp == null ? "데이터 없음" : clock.format(timestamp);
+  if (timestamp != null) element.dateTime = new Date(timestamp).toISOString();
+}
+
+function getRoom(name) {
+  if (!rooms.has(name)) {
+    const room = node("section");
+    room.append(node("h2", name));
+    ui.rooms.append(room);
+    rooms.set(name, room);
+  }
+  return rooms.get(name);
+}
+
+function addChart(container, field, states) {
+  const figure = node("figure");
+  const caption = node("figcaption", field);
+  const canvas = node("canvas");
+  canvas.setAttribute("role", "img");
+  figure.append(caption, canvas);
+  container.append(figure);
+  return { field, states, caption, canvas, points: [], unit: "", latest: undefined };
+}
+
+function updateDevice(summary) {
+  let device = devices.get(summary.device_id);
+  if (!device) {
+    const card = node("article", "", "device");
+    const title = node("h3", summary.device_id);
+    const status = node("span", "", "status");
+    const time = node("time");
+    const header = node("div", "", "device-header");
+    header.append(title, status, time);
+    const meta = node("p", "", "device-meta");
+    meta.hidden = true;
+    const chartGroup = node("div", "", "charts");
+    const charts = new Map(fieldsByType[summary.type].map(field => [
+      field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null),
+    ]));
+    card.append(header, meta);
+    if (summary.type === "vent" && session.role === "manager") {
+      const controls = node("div", "", "controls");
+      const on = node("button", "환기 켜기");
+      const off = node("button", "환기 끄기");
+      const feedback = node("span");
+      feedback.setAttribute("role", "status");
+      const buttons = [on, off];
+      on.addEventListener("click", () => sendCommand(summary.device_id, "on", buttons, feedback));
+      off.addEventListener("click", () => sendCommand(summary.device_id, "off", buttons, feedback));
+      controls.append(on, off, feedback);
+      card.append(controls);
+    }
+    card.append(chartGroup);
+    device = { card, status, time, charts, meta, type: summary.type, seen: new Set() };
+    devices.set(summary.device_id, device);
+    ui["no-devices"].hidden = true;
+  }
+  if (summary.room !== device.room) {
+    const previousRoom = rooms.get(device.room);
+    getRoom(summary.room).append(device.card);
+    if (previousRoom && previousRoom.children.length === 1) {
+      previousRoom.remove();
+      rooms.delete(device.room);
+    }
+    device.room = summary.room;
+  }
+  if (summary.status) {
+    device.status.textContent = summary.status;
+    device.status.dataset.state = summary.status;
+  }
+  if (summary.last_seen != null && (device.lastSeen == null || summary.last_seen >= device.lastSeen)) {
+    device.lastSeen = summary.last_seen;
+  }
+  showTime(device.time, device.lastSeen);
+  return device;
+}
+
+function addPoint(chart, at, value, unit) {
+  if (typeof unit === "string") chart.unit = unit;
+  const numeric = chart.states ? chart.states.indexOf(value) : value;
+  chart.points.push([at, numeric]);
+  chart.latest = value;
+}
+
+function addReading(reading, device) {
+  if (device.seen.has(reading.seq)) return;
+  device.seen.add(reading.seq);
+  if (device.seen.size > 512) device.seen.delete(device.seen.values().next().value);
+  const { received_at: at, data, unit } = reading;
+  if (device.lastSeen == null || at >= device.lastSeen) {
+    device.lastSeen = at;
+    showTime(device.time, at);
+  }
+  if (device.type === "imu") {
+    data.fields.forEach((field, column) => {
+      const chart = device.charts.get(field);
+      const axisUnit = unit[field] ?? (field.startsWith("a") ? unit.acc : unit.gyro);
+      data.samples.forEach((sample, index) => {
+        const sampleAt = at - (data.samples.length - 1 - index) * 1000 / data.hz;
+        addPoint(chart, sampleAt, sample[column], axisUnit);
+      });
+    });
+    device.meta.hidden = false;
+    device.meta.textContent = `${data.hz} Hz`;
+  } else {
+    for (const [field, chart] of device.charts) {
+      const axisUnit = unit[field] ?? (field === "capacity" ? unit.count : undefined);
+      addPoint(chart, at, data[field], axisUnit);
+    }
+    if (device.type === "vent" && data.last_cmd) {
+      device.meta.hidden = false;
+      device.meta.textContent = `마지막 명령 ${data.last_cmd}`;
+    }
+  }
+  for (const chart of device.charts.values()) {
+    const limit = device.type === "imu" ? 1200 : 500;
+    if (chart.points.length > limit) chart.points.splice(0, chart.points.length - limit);
+    const label = chart.latest === undefined ? "—" : formatValue(chart.latest);
+    chart.caption.textContent = `${chart.field} · ${label}${chart.unit ? " " + chart.unit : ""}`;
+  }
+}
+
+function formatValue(value) {
+  if (typeof value !== "number") return value;
+  return Math.abs(value) >= 1e6 ? value.toExponential(2) : values.format(value);
+}
+
+function drawChart(chart, now, windowSeconds, online) {
+  const { canvas, unit, field, states } = chart;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(width * pixelRatio);
+  const pixelHeight = Math.round(height * pixelRatio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#485867";
+  ctx.textBaseline = "middle";
+
+  const start = now - 1000 * windowSeconds;
+  const plotPoints = chart.points.filter(([at]) => at >= start).sort((a, b) => a[0] - b[0]);
+  if (states) {
+    const before = chart.points.findLast(([at]) => at < start);
+    if (before && (plotPoints.length || online)) plotPoints.unshift([start, before[1]]);
+    if (plotPoints.length && online) plotPoints.push([now, plotPoints.at(-1)[1]]);
+  }
+
+  let low = 0;
+  let high = 1;
+  if (!states && plotPoints.length) {
+    const series = plotPoints.map(([, value]) => value);
+    low = Math.min(...series);
+    high = Math.max(...series);
+    if (low === high) {
+      const padding = Math.max(Math.abs(low) * 0.1, 0.1);
+      low -= padding;
+      high = Math.min(Number.MAX_VALUE, high + padding);
+    }
+  }
+  const yTicks = states ? [0, 1] : [low, low / 2 + high / 2, high];
+  const yLabels = yTicks.map(value => states ? states[value] : formatValue(value));
+  const left = Math.ceil(Math.max(...yLabels.map(label => ctx.measureText(label).width))) + 8;
+  const right = width - 15;
+  const top = 24;
+  const bottom = height - 34;
+  if (left >= right) return;
+
+  const x = at => left + (Math.min(at, now) - start) / (1000 * windowSeconds) * (right - left);
+  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+
+  const yTitle = unit ? `${field} (${unit})` : field;
+  ctx.textAlign = "left";
+  ctx.fillText(yTitle, 2, 9);
+  ctx.textAlign = "right";
+  yTicks.forEach((value, index) => {
+    const row = y(value);
+    ctx.fillText(yLabels[index], left - 5, row);
+    ctx.strokeStyle = "#dee4e9";
+    ctx.beginPath();
+    ctx.moveTo(left, row);
+    ctx.lineTo(right, row);
+    ctx.stroke();
+  });
+
+  ctx.strokeStyle = "#8d9aa6";
+  ctx.beginPath();
+  ctx.moveTo(left, top);
+  ctx.lineTo(left, bottom);
+  ctx.lineTo(right, bottom);
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  for (let step = 0; step <= 3; step++) {
+    const seconds = Math.round((-windowSeconds * (3 - step)) / 3);
+    ctx.fillText(String(seconds), x(now + seconds * 1000), bottom + 11);
+  }
+  ctx.fillText("Time (s)", (left + right) / 2, height - 8);
+  canvas.setAttribute("aria-label", `${yTitle}, Time (s)`);
+
+  if (!plotPoints.length) return;
+  ctx.strokeStyle = "#1b65a3";
+  ctx.fillStyle = "#1b65a3";
+  ctx.beginPath();
+  const [firstAt, firstValue] = plotPoints[0];
+  ctx.moveTo(x(firstAt), y(firstValue));
+  let previous = firstValue;
+  for (const [at, value] of plotPoints.slice(1)) {
+    if (states) ctx.lineTo(x(at), y(previous));
+    ctx.lineTo(x(at), y(value));
+    previous = value;
+  }
+  ctx.stroke();
+  if (plotPoints.length === 1) {
+    ctx.beginPath();
+    ctx.arc(x(firstAt), y(firstValue), 2.5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+}
+
+function renderCharts() {
+  if (!session || document.hidden) return;
+  const now = serverClock + performance.now();
+  for (const device of devices.values()) {
+    const bounds = device.card.getBoundingClientRect();
+    if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
+    for (const chart of device.charts.values()) {
+      drawChart(chart, now, device.type === "imu" ? 15 : 300, device.status.dataset.state === "online");
+    }
+  }
+}
+
+function addAlert(alert) {
+  if (alertNodes.has(alert.alert_id)) return;
+  const item = node("li");
+  const time = node("time");
+  showTime(time, alert.started_at);
+  item.append(time, ` · ${alertLabels[alert.type]} · ${alert.room} / ${alert.device_id} · ${alert.message}`);
+  ui.alerts.prepend(item);
+  alertNodes.set(alert.alert_id, item);
+  if (alertNodes.size > 100) {
+    const [oldest, previous] = alertNodes.entries().next().value;
+    previous.remove();
+    alertNodes.delete(oldest);
+  }
+  ui["no-alerts"].hidden = true;
+}
+
+function applyEvent(name, payload) {
+  if (name === "alert") {
+    addAlert(payload);
+  } else if (name === "status") {
+    updateDevice(payload);
+  } else {
+    const device = devices.get(payload.device_id) ?? updateDevice(payload);
+    addReading(payload, device);
+  }
+}
+
+async function api(path, options = {}, client = session) {
+  const headers = new Headers(options.headers);
+  if (client) headers.set("Authorization", `Bearer ${client.token}`);
+  return fetch("/api/v1" + path, { ...options, headers, cache: "no-store" });
+}
+
+function clearDashboard() {
+  rooms.clear();
+  devices.clear();
+  alertNodes.clear();
+  ui.rooms.replaceChildren();
+  ui.alerts.replaceChildren();
+  ui["no-devices"].hidden = false;
+  ui["no-alerts"].hidden = false;
+}
+
+function logout(message = "") {
+  session?.stream.close();
+  session = undefined;
+  clearDashboard();
+  ui.session.hidden = true;
+  ui.dashboard.hidden = true;
+  ui.login.hidden = false;
+  ui["login-error"].textContent = message;
+}
+ui.logout.addEventListener("click", () => logout());
+
+function startStream(client) {
+  const { stream } = client;
+  let pending = [];
+  let generation = 0;
+  for (const name of ["reading", "status", "alert"]) {
+    stream.addEventListener(name, event => {
+      if (session !== client) return;
+      const payload = JSON.parse(event.data);
+      if (pending) pending.push([name, payload]);
+      else applyEvent(name, payload);
+    });
+  }
+  stream.addEventListener("open", async () => {
+    const version = ++generation;
+    pending = [];
+    try {
+      const response = await api("/dashboard", {}, client);
+      if (session !== client || generation !== version) return;
+      if (response.status === 401) return logout("다시 로그인해 주세요.");
+      if (!response.ok) throw new Error("Dashboard request failed");
+      const snapshot = await response.json();
+      if (session !== client || generation !== version) return;
+      serverClock = snapshot.server_time - performance.now();
+      ui.prefix.textContent = snapshot.topic_prefix;
+      clearDashboard();
+      for (const summary of snapshot.devices) {
+        const device = updateDevice(summary);
+        for (const reading of summary.readings) addReading(reading, device);
+      }
+      for (const alert of snapshot.alerts.toReversed()) addAlert(alert);
+      for (const [name, payload] of pending) applyEvent(name, payload);
+      pending = null;
+      ui.connection.textContent = "실시간 연결됨";
+      renderCharts();
+    } catch {
+      if (session !== client || generation !== version) return;
+      ui.connection.textContent = "데이터 연결을 다시 시도하는 중입니다.";
+      // Let EventSource open a fresh connection so the snapshot and stream stay in sync.
+      stream.close();
+      setTimeout(() => {
+        if (session !== client) return;
+        client.stream = connect(client.token);
+        startStream(client);
+      }, 2000);
+    }
+  });
+  stream.addEventListener("error", () => {
+    if (session !== client) return;
+    generation++;
+    pending = [];
+    if (stream.readyState === EventSource.CLOSED) logout("연결이 종료되었습니다. 다시 로그인해 주세요.");
+    else ui.connection.textContent = "실시간 연결에 다시 접속하는 중입니다.";
+  });
+}
+
+function connect(token) {
+  const params = new URLSearchParams({ token, view: "dashboard" });
+  return new EventSource("/api/v1/events?" + params);
+}
+
+ui.login.addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = ui.login.querySelector("button");
+  button.disabled = true;
+  ui["login-error"].textContent = "";
+  try {
+    const credentials = Object.fromEntries(new FormData(ui.login));
+    const response = await api("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(credentials),
+    });
+    if (response.status === 401) {
+      ui["login-error"].textContent = "아이디 또는 비밀번호를 확인해 주세요.";
+      return;
+    }
+    if (!response.ok) throw new Error("Login request failed");
+    const { access_token: token, role } = await response.json();
+    session = { token, role, stream: connect(token) };
+    ui.login.reset();
+    ui.login.hidden = true;
+    ui.session.hidden = false;
+    ui.dashboard.hidden = false;
+    ui.prefix.textContent = "";
+    ui.role.textContent = role;
+    ui.connection.textContent = "실시간 연결 중입니다.";
+    startStream(session);
+  } catch {
+    ui["login-error"].textContent = "서버에 연결할 수 없습니다.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function sendCommand(deviceId, action, buttons, feedback) {
+  const client = session;
+  buttons.forEach(button => { button.disabled = true; });
+  feedback.textContent = "응답을 기다리는 중입니다.";
+  try {
+    const response = await api(`/devices/${encodeURIComponent(deviceId)}/commands`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": [...crypto.getRandomValues(new Uint32Array(4))].join("-"),
+      },
+      body: JSON.stringify({ action }),
+    }, client);
+    if (client !== session) return;
+    if (response.status === 401) return logout("다시 로그인해 주세요.");
+    if (!response.ok) throw new Error("Command request failed");
+    const { result, state } = await response.json();
+    const labels = { acked: "응답 수신", state_confirmed: "측정값으로 확인", failed: "명령 실패" };
+    feedback.textContent = `${labels[result]}${state ? " · " + state : ""}`;
+  } catch {
+    feedback.textContent = "명령 응답을 확인할 수 없습니다.";
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+  }
+}
+
+setInterval(renderCharts, 1000);

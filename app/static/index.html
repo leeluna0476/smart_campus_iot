@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>스마트 캠퍼스 모니터링</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>스마트 캠퍼스 모니터링</h1>
+      <div id="session" hidden>
+        <span id="prefix"></span>
+        <span id="role"></span>
+        <button id="logout" type="button">로그아웃</button>
+      </div>
+    </header>
+    <form id="login">
+      <label>아이디 <input name="username" autocomplete="username" required></label>
+      <label>비밀번호 <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>로그인</button>
+      <p id="login-error" role="status"></p>
+    </form>
+    <div id="dashboard" hidden>
+      <p id="connection" role="status"></p>
+      <section aria-labelledby="alerts-title">
+        <h2 id="alerts-title">최근 경보</h2>
+        <p id="no-alerts">경보가 없습니다.</p>
+        <ul id="alerts"></ul>
+      </section>
+      <p id="no-devices">MQTT 기기를 기다리는 중입니다.</p>
+      <div id="rooms"></div>
+    </div>
+  </main>
+</body>
+</html>

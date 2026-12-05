@@ -32,7 +32,11 @@ services:
       STUDENT_ID: "202500062"                              # ★ 본인 학번
       BROKER_USERNAME: sim
       BROKER_PASSWORD: "${SIM_PW:-sim-dev-pass}"
-    depends_on: [mosquitto]
+    depends_on:
+      mosquitto:
+        condition: service_started
+      app:
+        condition: service_healthy
     networks: [internal]
     restart: unless-stopped
 
@@ -49,6 +53,11 @@ services:
     volumes:
       - appdata:/data
     depends_on: [mosquitto]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=1).close()"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
     networks: [internal]
     restart: unless-stopped
 
