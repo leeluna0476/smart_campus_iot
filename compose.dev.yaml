@@ -1,0 +1,17 @@
+# 로컬 개발 시 Mosquitto의 익명 접속 설정을 사용한다.
+services:
+  mosquitto:
+    entrypoint: !reset null
+    environment: !reset {}
+    volumes: !override
+      - ./sensor-sim/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  sim:
+    environment:
+      BROKER_USERNAME: !reset null
+      BROKER_PASSWORD: !reset null
+
+  app:
+    environment:
+      MQTT_USER: !reset null
+      MQTT_PW: !reset null
