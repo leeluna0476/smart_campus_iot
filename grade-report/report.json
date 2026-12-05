@@ -1,0 +1,301 @@
+{
+  "version": "1.3.0",
+  "profile": "public",
+  "student_id": "202500062",
+  "total": 69.29,
+  "max": 70,
+  "areas": {
+    "기동·계약": 15,
+    "데이터 품질": 15,
+    "상태 판정": 10,
+    "경보": 14.29,
+    "제어": 10,
+    "보안": 5
+  },
+  "items": [
+    {
+      "area": "기동·계약",
+      "item": "health",
+      "score": 1,
+      "max": 1,
+      "note": ""
+    },
+    {
+      "area": "기동·계약",
+      "item": "로그인 viewer·manager",
+      "score": 2,
+      "max": 2,
+      "note": ""
+    },
+    {
+      "area": "기동·계약",
+      "item": "잘못된 비밀번호 401",
+      "score": 1,
+      "max": 1,
+      "note": "→ 401"
+    },
+    {
+      "area": "기동·계약",
+      "item": "토큰 없음·위조 401",
+      "score": 1,
+      "max": 1,
+      "note": "→ 401, 401"
+    },
+    {
+      "area": "기동·계약",
+      "item": "기기 목록",
+      "score": 3,
+      "max": 3,
+      "note": "12/12대"
+    },
+    {
+      "area": "기동·계약",
+      "item": "readings 형식·limit·페이지",
+      "score": 3,
+      "max": 3,
+      "note": ""
+    },
+    {
+      "area": "기동·계약",
+      "item": "alerts 형식",
+      "score": 1,
+      "max": 1,
+      "note": ""
+    },
+    {
+      "area": "기동·계약",
+      "item": "SSE reading 수신",
+      "score": 1,
+      "max": 1,
+      "note": "49건"
+    },
+    {
+      "area": "기동·계약",
+      "item": "SSE 지연 p95",
+      "score": 2,
+      "max": 2,
+      "note": "0.06초"
+    },
+    {
+      "area": "상태 판정",
+      "item": "끊김 → offline",
+      "score": 3,
+      "max": 3,
+      "note": "env-03 1초"
+    },
+    {
+      "area": "상태 판정",
+      "item": "복귀 → online",
+      "score": 2,
+      "max": 2,
+      "note": "1초"
+    },
+    {
+      "area": "상태 판정",
+      "item": "멈춤 → stale",
+      "score": 3,
+      "max": 3,
+      "note": "env-02 29초"
+    },
+    {
+      "area": "제어",
+      "item": "viewer 명령 → 403",
+      "score": 1,
+      "max": 1,
+      "note": "→ 403"
+    },
+    {
+      "area": "제어",
+      "item": "정상 명령",
+      "score": 3,
+      "max": 3,
+      "note": "→ 200 acked 0.1초"
+    },
+    {
+      "area": "제어",
+      "item": "같은 Idempotency-Key 재요청",
+      "score": 2,
+      "max": 2,
+      "note": "cmd 메시지 1→1"
+    },
+    {
+      "area": "제어",
+      "item": "ack 없음",
+      "score": 2,
+      "max": 2,
+      "note": "→ 200 state_confirmed 12.0초, 실제 상태 off"
+    },
+    {
+      "area": "제어",
+      "item": "늦은 ack",
+      "score": 2,
+      "max": 2,
+      "note": "→ 200 state_confirmed 12.0초, 보낸 명령 1개, 상태 변화 0번"
+    },
+    {
+      "area": "보안",
+      "item": "호스트 공개 포트 = API 하나",
+      "score": 2,
+      "max": 2,
+      "note": "공개 포트 [8000]"
+    },
+    {
+      "area": "보안",
+      "item": "익명 MQTT 거부",
+      "score": 2,
+      "max": 2,
+      "note": "익명 접속 거부 확인"
+    },
+    {
+      "area": "보안",
+      "item": ".env 미포함",
+      "score": 1,
+      "max": 1,
+      "note": ""
+    },
+    {
+      "area": "데이터 품질",
+      "item": "저장률",
+      "score": 6,
+      "max": 6,
+      "note": "기기별 평균 100.0% (전체 100.0%, 3986/3986건, 최저 env-01 100.0%)"
+    },
+    {
+      "area": "데이터 품질",
+      "item": "값 일치 (위조·변형 없음)",
+      "score": 3,
+      "max": 3,
+      "note": "없는 seq 0, 값 불일치 0"
+    },
+    {
+      "area": "데이터 품질",
+      "item": "중복 저장 없음",
+      "score": 3,
+      "max": 3,
+      "note": "중복 0건"
+    },
+    {
+      "area": "데이터 품질",
+      "item": "깨진 메시지 처리",
+      "score": 3,
+      "max": 3,
+      "note": "주입 중 health 100%, 잘못된 값 저장 0, 이후 수신 기기 12/12"
+    },
+    {
+      "area": "상태 판정",
+      "item": "정상 기기를 stale·offline 로 잘못 표시 없음",
+      "score": 2,
+      "max": 2,
+      "note": "0회"
+    },
+    {
+      "area": "경보",
+      "item": "정답 구간 대비 F1",
+      "score": 11.29,
+      "max": 12,
+      "note": "구간 8 · 탐지 8 · 늦음 0 · 놓침 0 · 오경보 1"
+    },
+    {
+      "area": "경보",
+      "item": "중복 경보 억제",
+      "score": 3,
+      "max": 3,
+      "note": "중복 0건"
+    }
+  ],
+  "notes": [],
+  "error": null,
+  "alerts": {
+    "tp": 8,
+    "late": 0,
+    "fn": 0,
+    "fp": 1,
+    "dup": 0,
+    "f1": 0.941,
+    "episodes": [
+      {
+        "device_id": "power-02",
+        "type": "overload",
+        "start": 1796474748.0675879,
+        "end": 1796474794.1165879,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 0.2
+      },
+      {
+        "device_id": "imu-01",
+        "type": "fall",
+        "start": 1796474762.368588,
+        "end": 1796474807.451588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 2.0
+      },
+      {
+        "device_id": "co2-02",
+        "type": "co2_high",
+        "start": 1796474786.994588,
+        "end": 1796474826.999588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 1.4
+      },
+      {
+        "device_id": "env-02",
+        "type": "overheat",
+        "start": 1796474812.089588,
+        "end": 1796474857.106588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 0.4
+      },
+      {
+        "device_id": "occupancy-02",
+        "type": "over_capacity",
+        "start": 1796474826.6725879,
+        "end": 1796474876.6895878,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 1.9
+      },
+      {
+        "device_id": "door-01",
+        "type": "door_open_long",
+        "start": 1796474928.3375878,
+        "end": 1796474964.492588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 0.7
+      },
+      {
+        "device_id": "imu-01",
+        "type": "fall",
+        "start": 1796474931.8405879,
+        "end": 1796474934.063588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 1.2
+      },
+      {
+        "device_id": "env-02",
+        "type": "overheat",
+        "start": 1796475022.162588,
+        "end": 1796475047.168588,
+        "result": "탐지",
+        "alerts": 1,
+        "delay": 1.3
+      }
+    ],
+    "false_alerts": [
+      {
+        "alert_id": "813bae502ac14e3693914a2b2bc7fb0e",
+        "type": "overheat",
+        "device_id": "env-03",
+        "room": "lounge",
+        "started_at": 1796475062430,
+        "created_at": 1796475062430,
+        "message": "Temperature 32.46 °C"
+      }
+    ]
+  }
+}
