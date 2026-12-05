@@ -2,13 +2,13 @@
   "version": "1.3.0",
   "profile": "public",
   "student_id": "202500062",
-  "total": 69.29,
+  "total": 70,
   "max": 70,
   "areas": {
     "기동·계약": 15,
     "데이터 품질": 15,
     "상태 판정": 10,
-    "경보": 14.29,
+    "경보": 15,
     "제어": 10,
     "보안": 5
   },
@@ -158,7 +158,7 @@
       "item": "저장률",
       "score": 6,
       "max": 6,
-      "note": "기기별 평균 100.0% (전체 100.0%, 3986/3986건, 최저 env-01 100.0%)"
+      "note": "기기별 평균 100.0% (전체 100.0%, 3969/3969건, 최저 env-01 100.0%)"
     },
     {
       "area": "데이터 품질",
@@ -191,9 +191,9 @@
     {
       "area": "경보",
       "item": "정답 구간 대비 F1",
-      "score": 11.29,
+      "score": 12,
       "max": 12,
-      "note": "구간 8 · 탐지 8 · 늦음 0 · 놓침 0 · 오경보 1"
+      "note": "구간 8 · 탐지 8 · 늦음 0 · 놓침 0 · 오경보 0"
     },
     {
       "area": "경보",
@@ -209,93 +209,83 @@
     "tp": 8,
     "late": 0,
     "fn": 0,
-    "fp": 1,
+    "fp": 0,
     "dup": 0,
-    "f1": 0.941,
+    "f1": 1.0,
     "episodes": [
       {
         "device_id": "power-02",
         "type": "overload",
-        "start": 1796474748.0675879,
-        "end": 1796474794.1165879,
+        "start": 1796478217.9066708,
+        "end": 1796478261.9556708,
         "result": "탐지",
         "alerts": 1,
-        "delay": 0.2
+        "delay": 16.3
       },
       {
         "device_id": "imu-01",
         "type": "fall",
-        "start": 1796474762.368588,
-        "end": 1796474807.451588,
+        "start": 1796478232.148671,
+        "end": 1796478277.1626709,
         "result": "탐지",
         "alerts": 1,
-        "delay": 2.0
+        "delay": 16.1
       },
       {
         "device_id": "co2-02",
         "type": "co2_high",
-        "start": 1796474786.994588,
-        "end": 1796474826.999588,
+        "start": 1796478256.7686708,
+        "end": 1796478296.7746708,
         "result": "탐지",
         "alerts": 1,
-        "delay": 1.4
+        "delay": 15.5
       },
       {
         "device_id": "env-02",
         "type": "overheat",
-        "start": 1796474812.089588,
-        "end": 1796474857.106588,
+        "start": 1796478281.934671,
+        "end": 1796478326.9586709,
         "result": "탐지",
         "alerts": 1,
-        "delay": 0.4
+        "delay": 16.5
       },
       {
         "device_id": "occupancy-02",
         "type": "over_capacity",
-        "start": 1796474826.6725879,
-        "end": 1796474876.6895878,
+        "start": 1796478296.561671,
+        "end": 1796478346.579671,
         "result": "탐지",
         "alerts": 1,
-        "delay": 1.9
+        "delay": 15.9
       },
       {
         "device_id": "door-01",
         "type": "door_open_long",
-        "start": 1796474928.3375878,
-        "end": 1796474964.492588,
+        "start": 1796478398.1956708,
+        "end": 1796478434.410671,
         "result": "탐지",
         "alerts": 1,
-        "delay": 0.7
+        "delay": 16.8
       },
       {
         "device_id": "imu-01",
         "type": "fall",
-        "start": 1796474931.8405879,
-        "end": 1796474934.063588,
+        "start": 1796478401.750671,
+        "end": 1796478403.969671,
         "result": "탐지",
         "alerts": 1,
-        "delay": 1.2
+        "delay": 15.2
       },
       {
         "device_id": "env-02",
         "type": "overheat",
-        "start": 1796475022.162588,
-        "end": 1796475047.168588,
+        "start": 1796478492.085671,
+        "end": 1796478512.1006708,
         "result": "탐지",
         "alerts": 1,
-        "delay": 1.3
+        "delay": 15.4
       }
     ],
-    "false_alerts": [
-      {
-        "alert_id": "813bae502ac14e3693914a2b2bc7fb0e",
-        "type": "overheat",
-        "device_id": "env-03",
-        "room": "lounge",
-        "started_at": 1796475062430,
-        "created_at": 1796475062430,
-        "message": "Temperature 32.46 °C"
-      }
-    ]
+    "false_alerts": []
   }
 }
