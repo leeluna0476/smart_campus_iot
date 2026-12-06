@@ -19,7 +19,6 @@ from store import Store
 from telemetry import SQLITE_MAX_INT, SQLITE_MIN_INT, now_ms
 
 TOKEN_SECONDS = 8 * 60 * 60
-TEST_ALERT_DELAY_MS = 15_000
 
 
 @asynccontextmanager
@@ -28,7 +27,6 @@ async def lifespan(app: FastAPI):
     monitor = Monitor(store, os.environ["STUDENT_ID"])
     app.state.monitor = monitor
     app.state.jwt_secret = os.getenv("JWT_SECRET") or secrets.token_urlsafe(32)
-    app.state.test_delay_alerts = os.getenv("TEST_DELAY_ALERTS") == "1"
     app.state.accounts = {
         "viewer": os.getenv("VIEWER_PW", "viewer-pass"),
         "manager": os.getenv("MANAGER_PW", "manager-pass"),
@@ -140,11 +138,8 @@ async def readings(
 
 
 @api.get("/alerts")
-async def alerts(request: Request, _: CurrentUser, campus: Campus, start: From = None, end: To = None):
+async def alerts(_: CurrentUser, campus: Campus, start: From = None, end: To = None):
     validate_range(start, end)
-    if request.app.state.test_delay_alerts:
-        cutoff = now_ms() - TEST_ALERT_DELAY_MS
-        end = cutoff if end is None else min(end, cutoff)
     return {"items": campus.store.alerts(start, end)}
 
 

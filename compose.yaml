@@ -50,7 +50,6 @@ services:
       JWT_SECRET: "${JWT_SECRET:-}"                        # 비우면 앱이 무작위로 만든다
       VIEWER_PW:  "${VIEWER_PW:-viewer-pass}"              # grading.json 의 accounts 와 같게
       MANAGER_PW: "${MANAGER_PW:-manager-pass}"
-      TEST_DELAY_ALERTS: "${TEST_DELAY_ALERTS:-0}"        # 테스트용 /alerts 공개 지연
     volumes:
       - appdata:/data
     depends_on: [mosquitto]
