@@ -21,6 +21,13 @@ from telemetry import SQLITE_MAX_INT, SQLITE_MIN_INT, now_ms
 TOKEN_SECONDS = 8 * 60 * 60
 
 
+class DashboardFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     store = Store(Path(os.getenv("DB_PATH", "/data/campus.sqlite3")))
@@ -204,4 +211,4 @@ async def dashboard(_: CurrentUser, campus: Campus):
 
 
 app.include_router(api)
-app.mount("/", StaticFiles(directory=Path(__file__).with_name("static"), html=True), name="dashboard")
+app.mount("/", DashboardFiles(directory=Path(__file__).with_name("static"), html=True), name="dashboard")

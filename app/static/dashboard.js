@@ -1,13 +1,39 @@
 "use strict";
 
 const fieldsByType = {
-  env: ["temperature", "humidity"],
   co2: ["co2"],
   occupancy: ["count", "capacity"],
   door: ["state"],
   power: ["power", "energy"],
   imu: ["ax", "ay", "az", "gx", "gy", "gz"],
   vent: ["state", "power"],
+};
+const envScales = {
+  temperature: {
+    title: "온도", unit: "°C", min: 10, max: 40, capped: true,
+    bands: [
+      { tone: "cool", label: "서늘", limit: 20, range: "20 °C 미만" },
+      { tone: "comfort", label: "쾌적", limit: 26, inclusive: true, range: "20–26 °C" },
+      { tone: "warm", label: "더움", range: "26 °C 초과" },
+    ],
+  },
+  humidity: {
+    title: "상대습도", unit: "%", min: 0, max: 100,
+    bands: [
+      { tone: "cool", label: "건조", limit: 40, range: "40% 미만" },
+      { tone: "comfort", label: "쾌적", limit: 60, inclusive: true, range: "40–60%" },
+      { tone: "warm", label: "습함", range: "60% 초과" },
+    ],
+  },
+  discomfort: {
+    title: "불쾌지수", unit: "", min: 55, max: 95, capped: true,
+    bands: [
+      { tone: "cool", label: "낮음", limit: 68, range: "68 미만" },
+      { tone: "moderate", label: "보통", limit: 75, range: "68–75 미만" },
+      { tone: "warm", label: "높음", limit: 80, range: "75–80 미만" },
+      { tone: "high", label: "매우 높음", range: "80 이상" },
+    ],
+  },
 };
 const stateLabels = { door: ["closed", "open"], vent: ["off", "on"] };
 const alertLabels = {
@@ -25,6 +51,9 @@ const clock = new Intl.DateTimeFormat("ko-KR", {
   month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
 });
 const values = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 });
+const indexValue = new Intl.NumberFormat("ko-KR", {
+  minimumFractionDigits: 1, maximumFractionDigits: 1, roundingMode: "trunc",
+});
 let session;
 let serverClock = Date.now() - performance.now();
 
@@ -60,6 +89,72 @@ function addChart(container, field, states) {
   return { field, states, caption, canvas, points: [], unit: "", latest: undefined };
 }
 
+function addGauge(container, scale) {
+  const { title, unit, min, max, capped, bands } = scale;
+  const gauge = node("figure", "", "env-gauge");
+  const caption = node("figcaption", title, "env-gauge-title");
+  const status = node("span", "수신 대기", "env-gauge-status");
+
+  const dial = node("div", "", "env-gauge-dial");
+  const track = node("div", "", "env-gauge-track");
+  const pointer = node("div", "", "env-gauge-pointer");
+  const readout = node("div", "", "env-gauge-readout");
+  const measurement = node("span", "—");
+  let start = 0;
+  const stops = bands.map(band => {
+    const end = ((band.limit ?? max) - min) / (max - min) * 180;
+    const segment = `var(--gauge-${band.tone}) ${start}deg ${end}deg`;
+    start = end;
+    return segment;
+  });
+  track.style.setProperty("--gauge-bands", stops.join(", "));
+  track.setAttribute("aria-hidden", "true");
+  pointer.setAttribute("aria-hidden", "true");
+  pointer.hidden = true;
+  readout.append(measurement);
+  if (unit) readout.append(node("span", ` ${unit}`, "env-gauge-unit"));
+  dial.append(track, pointer, readout);
+
+  const endpoints = node("div", "", "env-gauge-endpoints");
+  endpoints.setAttribute("aria-hidden", "true");
+  endpoints.append(node("span", `${capped ? "≤" : ""}${min}`), node("span", `${capped ? "≥" : ""}${max}`));
+  const display = node("div", "", "env-gauge-display");
+  display.append(dial, endpoints);
+
+  const legend = node("ul", "", "env-gauge-legend");
+  legend.setAttribute("role", "list");
+  for (const band of bands) {
+    const key = node("li", "", "env-gauge-key");
+    key.dataset.tone = band.tone;
+    key.append(node("span", band.label, "env-gauge-key-label"), node("span", band.range, "env-gauge-range"));
+    legend.append(key);
+  }
+  gauge.append(caption, status, display, legend);
+  container.append(gauge);
+  return { scale, pointer, measurement, status };
+}
+
+function updateGauge(gauge, value, formatted) {
+  const { scale: { min, max, bands }, pointer, measurement, status } = gauge;
+  const band = bands.find(({ limit, inclusive }) =>
+    limit === undefined || value < limit || (inclusive && value === limit),
+  );
+  const fraction = Math.max(0, Math.min(1, (value - min) / (max - min)));
+  pointer.style.setProperty("--gauge-angle", `${(fraction - 0.5) * 180}deg`);
+  pointer.hidden = false;
+  measurement.textContent = formatted;
+  status.textContent = band.label;
+  status.dataset.tone = band.tone;
+}
+
+function updateEnvGauges(gauges, { temperature, humidity }) {
+  const scaledTemperature = temperature * 1.8;
+  const discomfort = scaledTemperature - 0.55 * (1 - humidity / 100) * (scaledTemperature - 26) + 32;
+  updateGauge(gauges.temperature, temperature, formatValue(temperature));
+  updateGauge(gauges.humidity, humidity, formatValue(humidity));
+  updateGauge(gauges.discomfort, discomfort, indexValue.format(discomfort));
+}
+
 function updateDevice(summary) {
   let device = devices.get(summary.device_id);
   if (!device) {
@@ -71,8 +166,12 @@ function updateDevice(summary) {
     header.append(title, status, time);
     const meta = node("p", "", "device-meta");
     meta.hidden = true;
-    const chartGroup = node("div", "", "charts");
-    const charts = new Map(fieldsByType[summary.type].map(field => [
+    const isEnv = summary.type === "env";
+    const chartGroup = node("div", "", isEnv ? "env-gauges" : "charts");
+    const gauges = isEnv ? Object.fromEntries(Object.entries(envScales).map(([field, scale]) => [
+      field, addGauge(chartGroup, scale),
+    ])) : null;
+    const charts = new Map((fieldsByType[summary.type] ?? []).map(field => [
       field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null),
     ]));
     card.append(header, meta);
@@ -89,7 +188,7 @@ function updateDevice(summary) {
       card.append(controls);
     }
     card.append(chartGroup);
-    device = { card, status, time, charts, meta, type: summary.type, seen: new Set() };
+    device = { card, status, time, charts, gauges, meta, type: summary.type, seen: new Set() };
     devices.set(summary.device_id, device);
     ui["no-devices"].hidden = true;
   }
@@ -128,6 +227,14 @@ function addReading(reading, device) {
   if (device.lastSeen == null || at >= device.lastSeen) {
     device.lastSeen = at;
     showTime(device.time, at);
+  }
+  if (device.gauges) {
+    const previous = device.envReading;
+    if (!previous || at > previous.received_at || (at === previous.received_at && reading.seq > previous.seq)) {
+      updateEnvGauges(device.gauges, data);
+      device.envReading = reading;
+    }
+    return;
   }
   if (device.type === "imu") {
     data.fields.forEach((field, column) => {
@@ -266,6 +373,7 @@ function renderCharts() {
   if (!session || document.hidden) return;
   const now = serverClock + performance.now();
   for (const device of devices.values()) {
+    if (!device.charts.size) continue;
     const bounds = device.card.getBoundingClientRect();
     if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
     for (const chart of device.charts.values()) {
@@ -355,7 +463,8 @@ function startStream(client) {
       clearDashboard();
       for (const summary of snapshot.devices) {
         const device = updateDevice(summary);
-        for (const reading of summary.readings) addReading(reading, device);
+        const readings = device.gauges ? summary.readings.slice(-1) : summary.readings;
+        for (const reading of readings) addReading(reading, device);
       }
       for (const alert of snapshot.alerts.toReversed()) addAlert(alert);
       for (const [name, payload] of pending) applyEvent(name, payload);
