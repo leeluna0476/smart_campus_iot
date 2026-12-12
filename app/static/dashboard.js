@@ -4,7 +4,7 @@ const fieldsByType = {
   co2: ["co2"],
   occupancy: ["count", "capacity"],
   door: ["state"],
-  power: ["power", "energy"],
+  power: ["power"],
   imu: ["ax", "ay", "az", "gx", "gy", "gz"],
   vent: ["state", "power"],
 };
@@ -54,7 +54,10 @@ const values = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 });
 const indexValue = new Intl.NumberFormat("ko-KR", {
   minimumFractionDigits: 1, maximumFractionDigits: 1, roundingMode: "trunc",
 });
+const powerAlertColor = "#bd5425";
+const dayMs = 86_400_000;
 let session;
+let powerOverloadWatts;
 let serverClock = Date.now() - performance.now();
 
 function node(tag, text, className) {
@@ -86,7 +89,96 @@ function addChart(container, field, states) {
   canvas.setAttribute("role", "img");
   figure.append(caption, canvas);
   container.append(figure);
-  return { field, states, caption, canvas, points: [], unit: "", latest: undefined };
+  return { field, states, figure, caption, canvas, points: [], unit: "", latest: undefined };
+}
+
+function addPowerChart(container) {
+  const chart = addChart(container, "power", null);
+  chart.figure.className = "power-panel";
+  chart.caption.className = "power-panel-heading";
+  const title = node("span", "현재 전력");
+  chart.caption.replaceChildren(title);
+  chart.threshold = powerOverloadWatts;
+  if (chart.threshold != null) {
+    chart.caption.append(node("span", `과부하 기준 ${formatValue(chart.threshold)} W`, "power-limit"));
+  }
+  const metric = node("div", "", "power-metric");
+  chart.readout = node("span", "—");
+  metric.append(chart.readout, node("span", " W", "power-unit"));
+  chart.figure.insertBefore(metric, chart.canvas);
+  return chart;
+}
+
+function addEnergyPanel(container) {
+  const figure = node("figure", "", "power-panel");
+  const caption = node("figcaption", "", "power-panel-heading");
+  caption.append(node("span", "오늘 에너지 사용량"), node("span", "한국 시간", "power-panel-context"));
+
+  const metric = node("div", "", "power-metric");
+  const readout = node("span", "—");
+  const unit = node("span", " Wh", "power-unit");
+  metric.append(readout, unit);
+
+  const plot = node("div", "", "energy-plot");
+  const scale = node("div", "", "energy-scale");
+  scale.setAttribute("aria-hidden", "true");
+  const ticks = [node("span"), node("span"), node("span")];
+  scale.append(...ticks);
+
+  const bars = node("ol", "", "energy-bars");
+  bars.setAttribute("role", "list");
+  bars.setAttribute("aria-label", "시간별 에너지 사용량");
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const bar = node("li", "", "energy-bar");
+    const fill = node("span", "", "energy-bar-fill");
+    const interval = `${String(hour).padStart(2, "0")}:00–${String(hour + 1).padStart(2, "0")}:00`;
+    const label = node("span", "", "energy-bar-label");
+    bar.append(fill, label);
+    bars.append(bar);
+    return { bar, fill, interval, label };
+  });
+  const noData = node("p", "사용량을 계산할 측정값이 없습니다.", "energy-empty");
+  const axis = node("div", "", "energy-axis");
+  axis.setAttribute("aria-hidden", "true");
+  axis.append(...["00시", "06시", "12시", "18시", "24시"].map(text => node("span", text)));
+  plot.append(scale, bars, noData, axis);
+  figure.append(caption, metric, plot);
+  container.append(figure);
+  const panel = { readout, unit, hours, ticks, noData, bars, scale, axis };
+  renderEnergy(panel, []);
+  return panel;
+}
+
+function renderEnergy(panel, hourlyWh) {
+  const measured = hourlyWh.filter(wh => wh != null);
+  const total = measured.reduce((sum, wh) => Math.min(sum + wh, Number.MAX_VALUE), 0);
+  const totalInKwh = total >= 1000;
+  panel.readout.textContent = measured.length ? formatValue(totalInKwh ? total / 1000 : total) : "—";
+  panel.unit.textContent = totalInKwh ? " kWh" : " Wh";
+  panel.noData.hidden = measured.length > 0;
+  panel.bars.hidden = panel.scale.hidden = panel.axis.hidden = measured.length === 0;
+  if (!measured.length) return;
+
+  const maximum = Math.max(1, ...measured);
+  const axisInKwh = maximum >= 1000;
+  const useAxisUnit = wh => `${formatValue(axisInKwh ? wh / 1000 : wh)} ${axisInKwh ? "kWh" : "Wh"}`;
+  [maximum, maximum / 2, 0].forEach((value, index) => {
+    panel.ticks[index].textContent = useAxisUnit(value);
+  });
+  panel.hours.forEach(({ bar, fill, interval, label }, index) => {
+    const wh = hourlyWh[index];
+    const description = `${interval} · ${wh == null ? "측정 없음" : useAxisUnit(wh)}`;
+    bar.dataset.measured = String(wh != null);
+    bar.title = label.textContent = description;
+    fill.style.height = `${(wh ?? 0) / maximum * 100}%`;
+  });
+}
+
+function updateEnergy(panel, usage, now) {
+  if (!usage || usage.revision <= (panel.revision ?? 0) || now >= usage.day_start + dayMs) return;
+  panel.revision = usage.revision;
+  panel.dayStart = usage.day_start;
+  renderEnergy(panel, usage.hourly_wh);
 }
 
 function addGauge(container, scale) {
@@ -155,6 +247,11 @@ function updateEnvGauges(gauges, { temperature, humidity }) {
   updateGauge(gauges.discomfort, discomfort, indexValue.format(discomfort));
 }
 
+function isLaterReading(reading, previous) {
+  return !previous || reading.received_at > previous.received_at
+    || (reading.received_at === previous.received_at && reading.seq > previous.seq);
+}
+
 function updateDevice(summary) {
   let device = devices.get(summary.device_id);
   if (!device) {
@@ -167,13 +264,15 @@ function updateDevice(summary) {
     const meta = node("p", "", "device-meta");
     meta.hidden = true;
     const isEnv = summary.type === "env";
-    const chartGroup = node("div", "", isEnv ? "env-gauges" : "charts");
+    const isPower = summary.type === "power";
+    const chartGroup = node("div", "", isPower ? "power-panels" : isEnv ? "env-gauges" : "charts");
     const gauges = isEnv ? Object.fromEntries(Object.entries(envScales).map(([field, scale]) => [
       field, addGauge(chartGroup, scale),
     ])) : null;
     const charts = new Map((fieldsByType[summary.type] ?? []).map(field => [
-      field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null),
+      field, isPower ? addPowerChart(chartGroup) : addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null),
     ]));
+    const energy = isPower ? addEnergyPanel(chartGroup) : null;
     card.append(header, meta);
     if (summary.type === "vent" && session.role === "manager") {
       const controls = node("div", "", "controls");
@@ -188,7 +287,7 @@ function updateDevice(summary) {
       card.append(controls);
     }
     card.append(chartGroup);
-    device = { card, status, time, charts, gauges, meta, type: summary.type, seen: new Set() };
+    device = { card, status, time, charts, gauges, energy, meta, type: summary.type, seen: new Set() };
     devices.set(summary.device_id, device);
     ui["no-devices"].hidden = true;
   }
@@ -220,6 +319,7 @@ function addPoint(chart, at, value, unit) {
 }
 
 function addReading(reading, device) {
+  if (device.energy) updateEnergy(device.energy, reading.energy_usage, serverClock + performance.now());
   if (device.seen.has(reading.seq)) return;
   device.seen.add(reading.seq);
   if (device.seen.size > 512) device.seen.delete(device.seen.values().next().value);
@@ -229,8 +329,7 @@ function addReading(reading, device) {
     showTime(device.time, at);
   }
   if (device.gauges) {
-    const previous = device.envReading;
-    if (!previous || at > previous.received_at || (at === previous.received_at && reading.seq > previous.seq)) {
+    if (isLaterReading(reading, device.envReading)) {
       updateEnvGauges(device.gauges, data);
       device.envReading = reading;
     }
@@ -261,7 +360,15 @@ function addReading(reading, device) {
     const limit = device.type === "imu" ? 1200 : 500;
     if (chart.points.length > limit) chart.points.splice(0, chart.points.length - limit);
     const label = chart.latest === undefined ? "—" : formatValue(chart.latest);
-    chart.caption.textContent = `${chart.field} · ${label}${chart.unit ? " " + chart.unit : ""}`;
+    if (chart.readout) {
+      if (isLaterReading(reading, chart.latestReading)) {
+        chart.readout.textContent = label;
+        chart.readout.dataset.overload = String(chart.threshold != null && chart.latest >= chart.threshold);
+        chart.latestReading = reading;
+      }
+    } else {
+      chart.caption.textContent = `${chart.field} · ${label}${chart.unit ? " " + chart.unit : ""}`;
+    }
   }
 }
 
@@ -271,7 +378,7 @@ function formatValue(value) {
 }
 
 function drawChart(chart, now, windowSeconds, online) {
-  const { canvas, unit, field, states } = chart;
+  const { canvas, unit, field, states, threshold } = chart;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -299,7 +406,11 @@ function drawChart(chart, now, windowSeconds, online) {
 
   let low = 0;
   let high = 1;
-  if (!states && plotPoints.length) {
+  if (threshold != null) {
+    const peak = Math.max(threshold * 1.25, ...plotPoints.map(([, value]) => value * 1.08));
+    const increment = peak > 1000 ? 500 : 100;
+    high = Math.ceil(peak / increment) * increment;
+  } else if (!states && plotPoints.length) {
     const series = plotPoints.map(([, value]) => value);
     low = Math.min(...series);
     high = Math.max(...series);
@@ -320,7 +431,7 @@ function drawChart(chart, now, windowSeconds, online) {
   const x = at => left + (Math.min(at, now) - start) / (1000 * windowSeconds) * (right - left);
   const y = value => bottom - (value - low) / (high - low) * (bottom - top);
 
-  const yTitle = unit ? `${field} (${unit})` : field;
+  const yTitle = chart.readout ? "전력 (W)" : unit ? `${field} (${unit})` : field;
   ctx.textAlign = "left";
   ctx.fillText(yTitle, 2, 9);
   ctx.textAlign = "right";
@@ -341,13 +452,33 @@ function drawChart(chart, now, windowSeconds, online) {
   ctx.lineTo(right, bottom);
   ctx.stroke();
 
+  if (threshold != null) {
+    ctx.save();
+    ctx.strokeStyle = "#788791";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(left, y(threshold));
+    ctx.lineTo(right, y(threshold));
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.textAlign = "center";
   for (let step = 0; step <= 3; step++) {
     const seconds = Math.round((-windowSeconds * (3 - step)) / 3);
-    ctx.fillText(String(seconds), x(now + seconds * 1000), bottom + 11);
+    if (chart.readout) {
+      const minutes = [5, 3, 1, 0][step];
+      ctx.textAlign = step === 3 ? "right" : step === 0 ? "left" : "center";
+      ctx.fillText(minutes ? `−${minutes}분` : "현재", x(now - minutes * 60_000), bottom + 11);
+    } else {
+      ctx.fillText(String(seconds), x(now + seconds * 1000), bottom + 11);
+    }
   }
-  ctx.fillText("Time (s)", (left + right) / 2, height - 8);
-  canvas.setAttribute("aria-label", `${yTitle}, Time (s)`);
+  ctx.textAlign = "center";
+  ctx.fillText(chart.readout ? "최근 5분" : "Time (s)", (left + right) / 2, height - 8);
+  canvas.setAttribute("aria-label", chart.readout
+    ? `최근 5분 ${yTitle}${threshold == null ? "" : `, 과부하 기준 ${threshold} W`}`
+    : `${yTitle}, Time (s)`);
 
   if (!plotPoints.length) return;
   ctx.strokeStyle = "#1b65a3";
@@ -362,7 +493,17 @@ function drawChart(chart, now, windowSeconds, online) {
     previous = value;
   }
   ctx.stroke();
+  if (threshold != null && plotPoints.some(([, value]) => value >= threshold)) {
+    const overloadArea = new Path2D();
+    overloadArea.rect(0, 0, width, y(threshold) + 0.5);
+    ctx.save();
+    ctx.clip(overloadArea);
+    ctx.strokeStyle = powerAlertColor;
+    ctx.stroke();
+    ctx.restore();
+  }
   if (plotPoints.length === 1) {
+    if (threshold != null && firstValue >= threshold) ctx.fillStyle = powerAlertColor;
     ctx.beginPath();
     ctx.arc(x(firstAt), y(firstValue), 2.5, 0, 2 * Math.PI);
     ctx.fill();
@@ -373,6 +514,10 @@ function renderCharts() {
   if (!session || document.hidden) return;
   const now = serverClock + performance.now();
   for (const device of devices.values()) {
+    if (device.energy?.dayStart != null && now >= device.energy.dayStart + dayMs) {
+      device.energy.dayStart = undefined;
+      renderEnergy(device.energy, []);
+    }
     if (!device.charts.size) continue;
     const bounds = device.card.getBoundingClientRect();
     if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
@@ -459,10 +604,12 @@ function startStream(client) {
       const snapshot = await response.json();
       if (session !== client || generation !== version) return;
       serverClock = snapshot.server_time - performance.now();
+      powerOverloadWatts = snapshot.power_overload_watts;
       ui.prefix.textContent = snapshot.topic_prefix;
       clearDashboard();
       for (const summary of snapshot.devices) {
         const device = updateDevice(summary);
+        if (device.energy) updateEnergy(device.energy, summary.energy_usage, snapshot.server_time);
         const readings = device.gauges ? summary.readings.slice(-1) : summary.readings;
         for (const reading of readings) addReading(reading, device);
       }

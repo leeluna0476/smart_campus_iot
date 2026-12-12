@@ -198,6 +198,8 @@ class Monitor:
             events.append(("alert", alert))
 
     def publish_event(self, name, payload):
+        if name == "reading" and payload["type"] == "power" and any(self.streams.values()):
+            payload = {**payload, "energy_usage": self.store.energy_usage(payload["device_id"], now_ms())}
         for queue, dashboard in tuple(self.streams.items()):
             if not dashboard:
                 if name == "reading":

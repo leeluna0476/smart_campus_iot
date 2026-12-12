@@ -2,8 +2,10 @@
 
 import json
 import sqlite3
+from itertools import groupby
 from pathlib import Path
 
+from energy import DailyEnergy, energy_day_start
 from telemetry import Reading
 
 
@@ -12,6 +14,8 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        self.daily_energy: dict[str, DailyEnergy] = {}
+        self.energy_revision = 0
         self.db.executescript("""
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
@@ -57,7 +61,12 @@ class Store:
             "INSERT INTO readings VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(device_id, seq) DO NOTHING",
             (device_id, reading.seq, reading.ts, received_at, json.dumps(reading.data), json.dumps(reading.unit)),
         )
-        return result.rowcount == 1
+        if result.rowcount != 1:
+            return False
+        daily = self.daily_energy.get(device_id)
+        if daily and (received_at < daily.start or (daily.latest and received_at <= daily.latest[0])):
+            del self.daily_energy[device_id]
+        return True
 
     @staticmethod
     def reading_row(row, with_unit=False):
@@ -108,6 +117,31 @@ class Store:
             (device_id,),
         ).fetchone()
         return self.reading_row(row, with_unit=True) if row else None
+
+    def energy_usage(self, device_id, at):
+        start = energy_day_start(at)
+        daily = self.daily_energy.get(device_id)
+        if daily is None or daily.start != start or (daily.latest and daily.latest[0] > at):
+            previous = self.db.execute(
+                """SELECT received_at, json_extract(data, '$.energy') FROM readings
+                   WHERE device_id = ? AND received_at < ?
+                   ORDER BY received_at DESC, seq DESC LIMIT 1""", (device_id, start),
+            ).fetchone()
+            daily = DailyEnergy(start, previous)
+            self.daily_energy[device_id] = daily
+
+        since = max(start, daily.latest[0] + 1) if daily.latest else start
+        rows = self.db.execute(
+            """SELECT received_at, json_extract(data, '$.energy') FROM readings
+               WHERE device_id = ? AND received_at BETWEEN ? AND ?
+               ORDER BY received_at, seq DESC""", (device_id, since, at),
+        )
+        # Match latest_reading when more than one sample shares a receive time.
+        for _, group in groupby(rows, key=lambda row: row[0]):
+            daily.add(next(group))
+
+        self.energy_revision += 1
+        return {"day_start": start, "hourly_wh": daily.hourly_wh.copy(), "revision": self.energy_revision}
 
     def alerts(self, start=None, end=None, latest_limit=None):
         clauses, args = ["1"], []

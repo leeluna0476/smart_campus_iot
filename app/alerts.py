@@ -4,13 +4,15 @@ import math
 from dataclasses import dataclass
 from uuid import uuid4
 
+POWER_OVERLOAD_WATTS = 600
+
 
 def check_condition(kind, data):
     if kind == "env" and data["temperature"] >= 30:
         return "overheat", f"Temperature {data['temperature']} °C"
     if kind == "co2" and data["co2"] >= 2500:
         return "co2_high", f"CO₂ {data['co2']} ppm"
-    if kind == "power" and data["power"] >= 600:
+    if kind == "power" and data["power"] >= POWER_OVERLOAD_WATTS:
         return "overload", f"Power {data['power']} W"
     if kind == "occupancy" and data["count"] > data["capacity"]:
         return "over_capacity", f"Occupancy {data['count']} / {data['capacity']}"

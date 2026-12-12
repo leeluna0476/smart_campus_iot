@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from alerts import POWER_OVERLOAD_WATTS
 from monitor import Monitor
 from store import Store
 from telemetry import SQLITE_MAX_INT, SQLITE_MIN_INT, now_ms
@@ -201,10 +202,14 @@ async def dashboard(_: CurrentUser, campus: Campus):
         readings = campus.store.latest_readings(
             device.device_id, at - window, limit, include_previous=device.kind in ("door", "vent")
         )
-        summaries.append({**device.summary(at), "readings": readings})
+        summary = {**device.summary(at), "readings": readings}
+        if device.kind == "power":
+            summary["energy_usage"] = campus.store.energy_usage(device.device_id, at)
+        summaries.append(summary)
     return {
         "topic_prefix": campus.prefix,
         "server_time": at,
+        "power_overload_watts": POWER_OVERLOAD_WATTS,
         "devices": summaries,
         "alerts": campus.store.alerts(latest_limit=100),
     }

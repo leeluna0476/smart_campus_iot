@@ -48,6 +48,107 @@ figure { margin: .25rem 0 0; min-width: 0; }
 figcaption { font-size: .875rem; }
 canvas { display: block; width: 100%; height: 145px; }
 
+.power-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: .65rem;
+  margin-top: .75rem;
+}
+
+.power-panel {
+  margin: 0;
+  padding: .85rem;
+  border: 1px solid #e1e8ee;
+  border-radius: .65rem;
+  background: #f8fafc;
+}
+
+.power-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .6rem;
+  flex-wrap: wrap;
+  color: #243746;
+  font-size: .9rem;
+  font-weight: 700;
+}
+
+.power-limit, .power-panel-context { color: #485867; font-size: .72rem; font-weight: 500; }
+.power-limit::before {
+  content: "";
+  display: inline-block;
+  width: .85rem;
+  margin-right: .3rem;
+  border-top: 1px dashed #788791;
+  vertical-align: middle;
+}
+
+.power-metric {
+  margin: .35rem 0 .25rem;
+  color: #192f3d;
+  font-size: 1.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+
+.power-metric [data-overload="true"] { color: #bd5425; }
+.power-unit { color: #485867; font-size: .85rem; letter-spacing: 0; }
+
+.energy-plot {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: .2rem .4rem;
+  height: 145px;
+  padding: 1.1rem .1rem .45rem 0;
+  color: #485867;
+  font-size: .69rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  line-height: 1;
+}
+
+.energy-bars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: clamp(1px, .35vw, 5px);
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid #d8e2ea;
+  background: linear-gradient(#d8e2ea, #d8e2ea) center / 100% 1px no-repeat;
+  list-style: none;
+}
+
+.energy-bar { position: relative; min-width: 0; }
+.energy-bar-fill {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: .2rem .2rem 0 0;
+  background: #4b9c8d;
+}
+.energy-bar[data-measured="true"] .energy-bar-fill { min-height: 2px; }
+.energy-bar[data-measured="true"]:hover .energy-bar-fill { background: #247465; }
+.energy-bar-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.energy-axis { grid-column: 2; display: flex; justify-content: space-between; }
+.energy-empty { grid-area: 1 / 1 / -1 / -1; place-self: center; margin: 0; font-size: .8rem; }
+
 .env-gauges {
   --gauge-cool: #77a6d5;
   --gauge-comfort: #54b798;
