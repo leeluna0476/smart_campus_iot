@@ -200,7 +200,7 @@ async def dashboard(_: CurrentUser, campus: Campus):
     for device in campus.devices.values():
         window, limit = (15_000, 128) if device.kind == "imu" else (300_000, 300)
         readings = campus.store.latest_readings(
-            device.device_id, at - window, limit, include_previous=device.kind in ("door", "vent")
+            device.device_id, at - window, limit, include_previous=device.kind in ("door", "occupancy", "vent")
         )
         summary = {**device.summary(at), "readings": readings}
         if device.kind == "power":

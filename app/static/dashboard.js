@@ -2,9 +2,7 @@
 
 const fieldsByType = {
   co2: ["co2"],
-  occupancy: ["count", "capacity"],
   door: ["state"],
-  power: ["power"],
   imu: ["ax", "ay", "az", "gx", "gy", "gz"],
   vent: ["state", "power"],
 };
@@ -54,6 +52,10 @@ const values = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 3 });
 const indexValue = new Intl.NumberFormat("ko-KR", {
   minimumFractionDigits: 1, maximumFractionDigits: 1, roundingMode: "trunc",
 });
+const occupancyPercent = new Intl.NumberFormat("ko-KR", {
+  style: "percent", maximumFractionDigits: 1, roundingMode: "trunc",
+});
+const occupancyCrowding = .8;
 const powerAlertColor = "#bd5425";
 const dayMs = 86_400_000;
 let session;
@@ -90,6 +92,80 @@ function addChart(container, field, states) {
   figure.append(caption, canvas);
   container.append(figure);
   return { field, states, figure, caption, canvas, points: [], unit: "", latest: undefined };
+}
+
+function addOccupancyChart(container) {
+  const chart = addChart(container, "count", null);
+  const { figure, caption, canvas } = chart;
+  figure.className = "occupancy-panel";
+  caption.className = "occupancy-heading";
+  canvas.className = "occupancy-history";
+
+  const status = node("span", "수신 대기", "occupancy-status");
+  caption.replaceChildren(node("span", "현재 재실 인원"), status);
+
+  const count = node("span", "—", "occupancy-count");
+  const capacity = node("span", " / —명", "occupancy-capacity");
+  const rate = node("span", "—%", "occupancy-rate");
+  const excess = node("span", "", "occupancy-excess");
+  excess.hidden = true;
+  const totals = node("div", "", "occupancy-totals");
+  totals.append(count, capacity);
+  const utilization = node("div", "", "occupancy-utilization");
+  utilization.append(rate, excess);
+
+  const readout = node("div", "", "occupancy-readout");
+  readout.append(totals, utilization);
+  const meter = node("div", "", "occupancy-meter");
+  meter.setAttribute("role", "meter");
+  meter.setAttribute("aria-label", "정원 대비 점유율");
+  meter.setAttribute("aria-valuemin", "0");
+  meter.setAttribute("aria-valuemax", "100");
+  meter.setAttribute("aria-hidden", "true");
+  const fill = node("div", "", "occupancy-fill");
+  meter.append(fill);
+
+  const crowdingMark = occupancyPercent.format(occupancyCrowding);
+  figure.style.setProperty("--occupancy-crowding", crowdingMark);
+  const scale = node("div", "", "occupancy-scale");
+  scale.setAttribute("aria-hidden", "true");
+  scale.append(node("span", "0%"), node("span", crowdingMark, "occupancy-crowding"), node("span", "100%"));
+
+  figure.insertBefore(readout, canvas);
+  figure.insertBefore(meter, canvas);
+  figure.insertBefore(scale, canvas);
+  chart.occupancy = { figure, status, count, capacity, rate, excess, meter, fill };
+  return chart;
+}
+
+function updateOccupancy(panel, { count, capacity }) {
+  const ratio = capacity > 0 ? count / capacity : null;
+  const overCapacity = count > capacity;
+  let tone = "neutral";
+  let label = "정원 0명";
+  if (overCapacity) {
+    tone = "exceeded";
+    label = "정원 초과";
+  } else if (ratio != null) {
+    tone = ratio >= occupancyCrowding ? "crowded" : "available";
+    label = count === capacity ? "만석" : tone === "crowded" ? "혼잡" : "여유";
+  }
+
+  let rate = ratio == null ? "—%" : occupancyPercent.format(ratio);
+  if (overCapacity && ratio != null && (!Number.isFinite(ratio) || rate === "100%")) rate = ">100%";
+  panel.figure.dataset.tone = tone;
+  panel.count.textContent = formatValue(count);
+  panel.capacity.textContent = ` / ${formatValue(capacity)}명`;
+  panel.status.textContent = label;
+  panel.rate.textContent = rate;
+  panel.excess.hidden = !overCapacity;
+  panel.excess.textContent = overCapacity ? `${formatValue(count - capacity)}명 초과` : "";
+
+  const fill = Math.min(1, ratio ?? 0) * 100;
+  panel.fill.style.width = `${fill}%`;
+  panel.meter.setAttribute("aria-hidden", String(ratio == null));
+  panel.meter.setAttribute("aria-valuenow", String(fill));
+  panel.meter.setAttribute("aria-valuetext", `${rate} · ${label}`);
 }
 
 function addPowerChart(container) {
@@ -269,9 +345,16 @@ function updateDevice(summary) {
     const gauges = isEnv ? Object.fromEntries(Object.entries(envScales).map(([field, scale]) => [
       field, addGauge(chartGroup, scale),
     ])) : null;
-    const charts = new Map((fieldsByType[summary.type] ?? []).map(field => [
-      field, isPower ? addPowerChart(chartGroup) : addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null),
-    ]));
+    const charts = new Map();
+    if (isPower) {
+      charts.set("power", addPowerChart(chartGroup));
+    } else if (summary.type === "occupancy") {
+      charts.set("count", addOccupancyChart(chartGroup));
+    } else {
+      for (const field of fieldsByType[summary.type] ?? []) {
+        charts.set(field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null));
+      }
+    }
     const energy = isPower ? addEnergyPanel(chartGroup) : null;
     card.append(header, meta);
     if (summary.type === "vent" && session.role === "manager") {
@@ -311,10 +394,10 @@ function updateDevice(summary) {
   return device;
 }
 
-function addPoint(chart, at, value, unit) {
+function addPoint(chart, at, value, unit, sequence) {
   if (typeof unit === "string") chart.unit = unit;
   const numeric = chart.states ? chart.states.indexOf(value) : value;
-  chart.points.push([at, numeric]);
+  chart.points.push([at, numeric, sequence]);
   chart.latest = value;
 }
 
@@ -348,8 +431,7 @@ function addReading(reading, device) {
     device.meta.textContent = `${data.hz} Hz`;
   } else {
     for (const [field, chart] of device.charts) {
-      const axisUnit = unit[field] ?? (field === "capacity" ? unit.count : undefined);
-      addPoint(chart, at, data[field], axisUnit);
+      addPoint(chart, at, data[field], unit[field], reading.seq);
     }
     if (device.type === "vent" && data.last_cmd) {
       device.meta.hidden = false;
@@ -359,14 +441,17 @@ function addReading(reading, device) {
   for (const chart of device.charts.values()) {
     const limit = device.type === "imu" ? 1200 : 500;
     if (chart.points.length > limit) chart.points.splice(0, chart.points.length - limit);
-    const label = chart.latest === undefined ? "—" : formatValue(chart.latest);
-    if (chart.readout) {
-      if (isLaterReading(reading, chart.latestReading)) {
-        chart.readout.textContent = label;
+    if (chart.readout || chart.occupancy) {
+      if (!isLaterReading(reading, chart.latestReading)) continue;
+      chart.latestReading = reading;
+      if (chart.occupancy) {
+        updateOccupancy(chart.occupancy, data);
+      } else {
+        chart.readout.textContent = formatValue(chart.latest);
         chart.readout.dataset.overload = String(chart.threshold != null && chart.latest >= chart.threshold);
-        chart.latestReading = reading;
       }
     } else {
+      const label = chart.latest === undefined ? "—" : formatValue(chart.latest);
       chart.caption.textContent = `${chart.field} · ${label}${chart.unit ? " " + chart.unit : ""}`;
     }
   }
@@ -378,7 +463,9 @@ function formatValue(value) {
 }
 
 function drawChart(chart, now, windowSeconds, online) {
-  const { canvas, unit, field, states, threshold } = chart;
+  const { canvas, unit, field, states, threshold, occupancy } = chart;
+  const stepped = states || occupancy;
+  const minuteAxis = chart.readout || occupancy;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -397,16 +484,22 @@ function drawChart(chart, now, windowSeconds, online) {
   ctx.textBaseline = "middle";
 
   const start = now - 1000 * windowSeconds;
-  const plotPoints = chart.points.filter(([at]) => at >= start).sort((a, b) => a[0] - b[0]);
-  if (states) {
-    const before = chart.points.findLast(([at]) => at < start);
-    if (before && (plotPoints.length || online)) plotPoints.unshift([start, before[1]]);
+  const history = occupancy ? chart.points.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]) : chart.points;
+  const plotPoints = history.filter(([at]) => at >= start);
+  if (!occupancy) plotPoints.sort((a, b) => a[0] - b[0]);
+  if (stepped) {
+    const before = history.findLast(([at]) => at < start);
+    const recentBaseline = before && (!occupancy || start - before[0] <= 30_000);
+    if (recentBaseline && (plotPoints.length || online)) plotPoints.unshift([start, before[1]]);
     if (plotPoints.length && online) plotPoints.push([now, plotPoints.at(-1)[1]]);
   }
 
   let low = 0;
   let high = 1;
-  if (threshold != null) {
+  if (occupancy) {
+    const peak = Math.max(2, ...plotPoints.map(([, value]) => value));
+    high = Math.ceil(peak / 2) * 2;
+  } else if (threshold != null) {
     const peak = Math.max(threshold * 1.25, ...plotPoints.map(([, value]) => value * 1.08));
     const increment = peak > 1000 ? 500 : 100;
     high = Math.ceil(peak / increment) * increment;
@@ -431,7 +524,7 @@ function drawChart(chart, now, windowSeconds, online) {
   const x = at => left + (Math.min(at, now) - start) / (1000 * windowSeconds) * (right - left);
   const y = value => bottom - (value - low) / (high - low) * (bottom - top);
 
-  const yTitle = chart.readout ? "전력 (W)" : unit ? `${field} (${unit})` : field;
+  const yTitle = occupancy ? "재실 인원 (명)" : chart.readout ? "전력 (W)" : unit ? `${field} (${unit})` : field;
   ctx.textAlign = "left";
   ctx.fillText(yTitle, 2, 9);
   ctx.textAlign = "right";
@@ -466,7 +559,7 @@ function drawChart(chart, now, windowSeconds, online) {
   ctx.textAlign = "center";
   for (let step = 0; step <= 3; step++) {
     const seconds = Math.round((-windowSeconds * (3 - step)) / 3);
-    if (chart.readout) {
+    if (minuteAxis) {
       const minutes = [5, 3, 1, 0][step];
       ctx.textAlign = step === 3 ? "right" : step === 0 ? "left" : "center";
       ctx.fillText(minutes ? `−${minutes}분` : "현재", x(now - minutes * 60_000), bottom + 11);
@@ -475,8 +568,8 @@ function drawChart(chart, now, windowSeconds, online) {
     }
   }
   ctx.textAlign = "center";
-  ctx.fillText(chart.readout ? "최근 5분" : "Time (s)", (left + right) / 2, height - 8);
-  canvas.setAttribute("aria-label", chart.readout
+  ctx.fillText(minuteAxis ? "최근 5분" : "Time (s)", (left + right) / 2, height - 8);
+  canvas.setAttribute("aria-label", minuteAxis
     ? `최근 5분 ${yTitle}${threshold == null ? "" : `, 과부하 기준 ${threshold} W`}`
     : `${yTitle}, Time (s)`);
 
@@ -488,7 +581,7 @@ function drawChart(chart, now, windowSeconds, online) {
   ctx.moveTo(x(firstAt), y(firstValue));
   let previous = firstValue;
   for (const [at, value] of plotPoints.slice(1)) {
-    if (states) ctx.lineTo(x(at), y(previous));
+    if (stepped) ctx.lineTo(x(at), y(previous));
     ctx.lineTo(x(at), y(value));
     previous = value;
   }

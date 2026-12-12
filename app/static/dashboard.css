@@ -48,6 +48,90 @@ figure { margin: .25rem 0 0; min-width: 0; }
 figcaption { font-size: .875rem; }
 canvas { display: block; width: 100%; height: 145px; }
 
+.occupancy-panel {
+  --occupancy-fill: #8795a1;
+  --occupancy-text: #485867;
+  --occupancy-bg: #e9eef2;
+  margin: .75rem 0 0;
+  padding: .85rem;
+  border: 1px solid #e1e8ee;
+  border-radius: .65rem;
+  background: #f8fafc;
+}
+
+.occupancy-panel[data-tone="available"] {
+  --occupancy-fill: #54b798;
+  --occupancy-text: #17604b;
+  --occupancy-bg: #e0f3eb;
+}
+.occupancy-panel[data-tone="crowded"] {
+  --occupancy-fill: #e98761;
+  --occupancy-text: #81391e;
+  --occupancy-bg: #fbe9df;
+}
+.occupancy-panel[data-tone="exceeded"] {
+  --occupancy-fill: #dc6f7a;
+  --occupancy-text: #902c3c;
+  --occupancy-bg: #fbe5e9;
+}
+
+.occupancy-heading, .occupancy-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem .6rem;
+}
+.occupancy-heading { color: #243746; font-size: .9rem; font-weight: 700; }
+.occupancy-status {
+  padding: .15rem .55rem;
+  border-radius: 1rem;
+  background: var(--occupancy-bg);
+  color: var(--occupancy-text);
+  font-size: .75rem;
+}
+
+.occupancy-readout {
+  margin: .45rem 0 .55rem;
+  color: #192f3d;
+  font-variant-numeric: tabular-nums;
+}
+.occupancy-totals { white-space: nowrap; }
+.occupancy-count { font-size: 1.9rem; font-weight: 700; line-height: 1.15; letter-spacing: -.035em; }
+.occupancy-capacity { color: #485867; font-size: 1rem; }
+.occupancy-utilization { display: flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; }
+.occupancy-rate { color: var(--occupancy-text); font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; }
+.occupancy-excess { color: var(--occupancy-text); font-size: .78rem; font-weight: 700; }
+
+.occupancy-meter {
+  position: relative;
+  height: .85rem;
+  overflow: hidden;
+  border-radius: .45rem;
+  background: #e4ebf0;
+}
+.occupancy-meter::after {
+  position: absolute;
+  inset: 0 auto 0 var(--occupancy-crowding);
+  width: 1px;
+  background: #617181;
+  opacity: .7;
+  content: "";
+}
+.occupancy-fill { width: 0; height: 100%; border-radius: inherit; background: var(--occupancy-fill); }
+
+.occupancy-scale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin-top: .2rem;
+  color: #485867;
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+.occupancy-crowding { position: absolute; left: var(--occupancy-crowding); transform: translateX(-50%); }
+.occupancy-history { height: 120px; margin-top: .4rem; }
+
 .power-panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
