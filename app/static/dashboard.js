@@ -1,7 +1,6 @@
 "use strict";
 
 const fieldsByType = {
-  co2: ["co2"],
   door: ["state"],
   imu: ["ax", "ay", "az", "gx", "gy", "gz"],
   vent: ["state", "power"],
@@ -56,10 +55,14 @@ const occupancyPercent = new Intl.NumberFormat("ko-KR", {
   style: "percent", maximumFractionDigits: 1, roundingMode: "trunc",
 });
 const occupancyCrowding = .8;
-const powerAlertColor = "#bd5425";
+const metricAlertColor = "#bd5425";
+const co2Windows = [5, 30];
+const longHistoryLimit = 1801;
 const dayMs = 86_400_000;
 let session;
 let powerOverloadWatts;
+let co2AlertPpm;
+let ventStaleMs;
 let serverClock = Date.now() - performance.now();
 
 function node(tag, text, className) {
@@ -168,31 +171,64 @@ function updateOccupancy(panel, { count, capacity }) {
   panel.meter.setAttribute("aria-valuetext", `${rate} · ${label}`);
 }
 
-function addPowerChart(container) {
-  const chart = addChart(container, "power", null);
-  chart.figure.className = "power-panel";
-  chart.caption.className = "power-panel-heading";
-  const title = node("span", "현재 전력");
-  chart.caption.replaceChildren(title);
-  chart.threshold = powerOverloadWatts;
-  if (chart.threshold != null) {
-    chart.caption.append(node("span", `과부하 기준 ${formatValue(chart.threshold)} W`, "power-limit"));
+function addMetricChart(container, field, { title, unit, axisTitle, threshold, thresholdName }) {
+  const chart = addChart(container, field, null);
+  chart.figure.className = "metric-panel";
+  chart.caption.className = "metric-heading";
+  chart.caption.replaceChildren(node("span", title));
+  chart.axisTitle = axisTitle;
+  chart.threshold = threshold;
+  if (threshold != null) {
+    chart.thresholdLabel = `${thresholdName} ${formatValue(threshold)} ${unit}`;
+    chart.caption.append(node("span", chart.thresholdLabel, "metric-limit"));
   }
-  const metric = node("div", "", "power-metric");
+  const metric = node("div", "", "metric-value");
   chart.readout = node("span", "—");
-  metric.append(chart.readout, node("span", " W", "power-unit"));
+  metric.append(chart.readout, node("span", ` ${unit}`, "metric-unit"));
   chart.figure.insertBefore(metric, chart.canvas);
   return chart;
 }
 
+function addCo2Chart(container, deviceId) {
+  const chart = addMetricChart(container, "co2", {
+    title: "현재 CO₂ 농도", unit: "ppm", axisTitle: "CO₂ (ppm)",
+    threshold: co2AlertPpm, thresholdName: "CO₂ 경보 기준",
+  });
+  chart.canvas.className = "co2-history";
+  chart.windowMinutes = session.co2View.get(deviceId) ?? co2Windows[0];
+  const options = node("div", "", "co2-window");
+  options.setAttribute("role", "group");
+  options.setAttribute("aria-label", "CO₂ 조회 기간");
+  const buttons = co2Windows.map(minutes => {
+    const button = node("button", `${minutes}분`);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(minutes === chart.windowMinutes));
+    button.addEventListener("click", () => {
+      chart.windowMinutes = minutes;
+      session.co2View.set(deviceId, minutes);
+      buttons.forEach(option => option.setAttribute("aria-pressed", String(option === button)));
+      renderCharts();
+    });
+    return button;
+  });
+  options.append(...buttons);
+  const toolbar = node("div", "", "co2-toolbar");
+  chart.figure.insertBefore(toolbar, chart.canvas);
+  toolbar.append(chart.readout.parentElement, options);
+  chart.ventLegend = node("div", "환기 가동", "vent-legend");
+  chart.ventLegend.hidden = true;
+  chart.figure.append(chart.ventLegend);
+  return chart;
+}
+
 function addEnergyPanel(container) {
-  const figure = node("figure", "", "power-panel");
-  const caption = node("figcaption", "", "power-panel-heading");
+  const figure = node("figure", "", "metric-panel");
+  const caption = node("figcaption", "", "metric-heading");
   caption.append(node("span", "오늘 에너지 사용량"), node("span", "한국 시간", "power-panel-context"));
 
-  const metric = node("div", "", "power-metric");
+  const metric = node("div", "", "metric-value");
   const readout = node("span", "—");
-  const unit = node("span", " Wh", "power-unit");
+  const unit = node("span", " Wh", "metric-unit");
   metric.append(readout, unit);
 
   const plot = node("div", "", "energy-plot");
@@ -341,15 +377,22 @@ function updateDevice(summary) {
     meta.hidden = true;
     const isEnv = summary.type === "env";
     const isPower = summary.type === "power";
-    const chartGroup = node("div", "", isPower ? "power-panels" : isEnv ? "env-gauges" : "charts");
+    const isVent = summary.type === "vent";
+    const isCo2 = summary.type === "co2";
+    const chartGroup = node("div", "", isPower || isCo2 ? "metric-panels" : isEnv ? "env-gauges" : "charts");
     const gauges = isEnv ? Object.fromEntries(Object.entries(envScales).map(([field, scale]) => [
       field, addGauge(chartGroup, scale),
     ])) : null;
     const charts = new Map();
     if (isPower) {
-      charts.set("power", addPowerChart(chartGroup));
+      charts.set("power", addMetricChart(chartGroup, "power", {
+        title: "현재 전력", unit: "W", axisTitle: "전력 (W)",
+        threshold: powerOverloadWatts, thresholdName: "과부하 기준",
+      }));
     } else if (summary.type === "occupancy") {
       charts.set("count", addOccupancyChart(chartGroup));
+    } else if (isCo2) {
+      charts.set("co2", addCo2Chart(chartGroup, summary.device_id));
     } else {
       for (const field of fieldsByType[summary.type] ?? []) {
         charts.set(field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null));
@@ -357,7 +400,7 @@ function updateDevice(summary) {
     }
     const energy = isPower ? addEnergyPanel(chartGroup) : null;
     card.append(header, meta);
-    if (summary.type === "vent" && session.role === "manager") {
+    if (isVent && session.role === "manager") {
       const controls = node("div", "", "controls");
       const on = node("button", "환기 켜기");
       const off = node("button", "환기 끄기");
@@ -370,7 +413,8 @@ function updateDevice(summary) {
       card.append(controls);
     }
     card.append(chartGroup);
-    device = { card, status, time, charts, gauges, energy, meta, type: summary.type, seen: new Set() };
+    const historyLimit = isCo2 || isVent ? longHistoryLimit : summary.type === "imu" ? 1200 : 500;
+    device = { card, status, time, charts, gauges, energy, meta, historyLimit, type: summary.type, seen: new Set() };
     devices.set(summary.device_id, device);
     ui["no-devices"].hidden = true;
   }
@@ -405,7 +449,8 @@ function addReading(reading, device) {
   if (device.energy) updateEnergy(device.energy, reading.energy_usage, serverClock + performance.now());
   if (device.seen.has(reading.seq)) return;
   device.seen.add(reading.seq);
-  if (device.seen.size > 512) device.seen.delete(device.seen.values().next().value);
+  const seenLimit = device.type === "imu" ? 512 : Math.max(512, device.historyLimit);
+  if (device.seen.size > seenLimit) device.seen.delete(device.seen.values().next().value);
   const { received_at: at, data, unit } = reading;
   if (device.lastSeen == null || at >= device.lastSeen) {
     device.lastSeen = at;
@@ -439,7 +484,7 @@ function addReading(reading, device) {
     }
   }
   for (const chart of device.charts.values()) {
-    const limit = device.type === "imu" ? 1200 : 500;
+    const limit = device.historyLimit;
     if (chart.points.length > limit) chart.points.splice(0, chart.points.length - limit);
     if (chart.readout || chart.occupancy) {
       if (!isLaterReading(reading, chart.latestReading)) continue;
@@ -448,7 +493,7 @@ function addReading(reading, device) {
         updateOccupancy(chart.occupancy, data);
       } else {
         chart.readout.textContent = formatValue(chart.latest);
-        chart.readout.dataset.overload = String(chart.threshold != null && chart.latest >= chart.threshold);
+        chart.readout.dataset.alert = String(chart.threshold != null && chart.latest >= chart.threshold);
       }
     } else {
       const label = chart.latest === undefined ? "—" : formatValue(chart.latest);
@@ -462,10 +507,31 @@ function formatValue(value) {
   return Math.abs(value) >= 1e6 ? value.toExponential(2) : values.format(value);
 }
 
-function drawChart(chart, now, windowSeconds, online) {
-  const { canvas, unit, field, states, threshold, occupancy } = chart;
+function drawVentilation(ctx, tracks, start, now, x, top) {
+  const height = 5;
+  ctx.fillStyle = "#e4ebf0";
+  ctx.fillRect(x(start), top, x(now) - x(start), height);
+  ctx.fillStyle = "#238576";
+  ctx.beginPath();
+  for (const { points, online } of tracks) {
+    for (const [index, [at, state]] of points.entries()) {
+      if (at >= now) break;
+      if (state !== 1) continue;
+      const until = points[index + 1]?.[0] ?? (online ? now : at);
+      const from = Math.max(start, at);
+      const end = Math.min(until, at + ventStaleMs, now);
+      if (end > from) ctx.rect(x(from), top, x(end) - x(from), height);
+    }
+  }
+  ctx.fill();
+}
+
+function drawChart(chart, now, windowSeconds, online, ventTracks) {
+  const { canvas, unit, field, states, threshold, occupancy, windowMinutes } = chart;
   const stepped = states || occupancy;
   const minuteAxis = chart.readout || occupancy;
+  const showVent = Boolean(ventTracks?.length);
+  if (chart.ventLegend) chart.ventLegend.hidden = !showVent;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -518,13 +584,13 @@ function drawChart(chart, now, windowSeconds, online) {
   const left = Math.ceil(Math.max(...yLabels.map(label => ctx.measureText(label).width))) + 8;
   const right = width - 15;
   const top = 24;
-  const bottom = height - 34;
+  const bottom = height - (showVent ? 46 : 34);
   if (left >= right) return;
 
   const x = at => left + (Math.min(at, now) - start) / (1000 * windowSeconds) * (right - left);
   const y = value => bottom - (value - low) / (high - low) * (bottom - top);
 
-  const yTitle = occupancy ? "재실 인원 (명)" : chart.readout ? "전력 (W)" : unit ? `${field} (${unit})` : field;
+  const yTitle = chart.axisTitle ?? (occupancy ? "재실 인원 (명)" : unit ? `${field} (${unit})` : field);
   ctx.textAlign = "left";
   ctx.fillText(yTitle, 2, 9);
   ctx.textAlign = "right";
@@ -556,21 +622,30 @@ function drawChart(chart, now, windowSeconds, online) {
     ctx.restore();
   }
 
+  if (showVent) {
+    ctx.save();
+    drawVentilation(ctx, ventTracks, start, now, x, bottom + 6);
+    ctx.restore();
+  }
+
+  const minuteTicks = windowMinutes === 30 ? [30, 20, 10, 0] : [5, 3, 1, 0];
+  const tickRow = height - 23;
   ctx.textAlign = "center";
   for (let step = 0; step <= 3; step++) {
-    const seconds = Math.round((-windowSeconds * (3 - step)) / 3);
     if (minuteAxis) {
-      const minutes = [5, 3, 1, 0][step];
+      const minutes = minuteTicks[step];
       ctx.textAlign = step === 3 ? "right" : step === 0 ? "left" : "center";
-      ctx.fillText(minutes ? `−${minutes}분` : "현재", x(now - minutes * 60_000), bottom + 11);
+      ctx.fillText(minutes ? `−${minutes}분` : "현재", x(now - minutes * 60_000), tickRow);
     } else {
-      ctx.fillText(String(seconds), x(now + seconds * 1000), bottom + 11);
+      const seconds = Math.round((-windowSeconds * (3 - step)) / 3);
+      ctx.fillText(String(seconds), x(now + seconds * 1000), tickRow);
     }
   }
+  const period = `최근 ${windowSeconds / 60}분`;
   ctx.textAlign = "center";
-  ctx.fillText(minuteAxis ? "최근 5분" : "Time (s)", (left + right) / 2, height - 8);
+  ctx.fillText(minuteAxis ? period : "Time (s)", (left + right) / 2, height - 8);
   canvas.setAttribute("aria-label", minuteAxis
-    ? `최근 5분 ${yTitle}${threshold == null ? "" : `, 과부하 기준 ${threshold} W`}`
+    ? `${period} ${yTitle}${chart.thresholdLabel ? `, ${chart.thresholdLabel}` : ""}${showVent ? ", 환기 가동 구간" : ""}`
     : `${yTitle}, Time (s)`);
 
   if (!plotPoints.length) return;
@@ -587,16 +662,16 @@ function drawChart(chart, now, windowSeconds, online) {
   }
   ctx.stroke();
   if (threshold != null && plotPoints.some(([, value]) => value >= threshold)) {
-    const overloadArea = new Path2D();
-    overloadArea.rect(0, 0, width, y(threshold) + 0.5);
+    const alertArea = new Path2D();
+    alertArea.rect(0, 0, width, y(threshold) + 0.5);
     ctx.save();
-    ctx.clip(overloadArea);
-    ctx.strokeStyle = powerAlertColor;
+    ctx.clip(alertArea);
+    ctx.strokeStyle = metricAlertColor;
     ctx.stroke();
     ctx.restore();
   }
   if (plotPoints.length === 1) {
-    if (threshold != null && firstValue >= threshold) ctx.fillStyle = powerAlertColor;
+    if (threshold != null && firstValue >= threshold) ctx.fillStyle = metricAlertColor;
     ctx.beginPath();
     ctx.arc(x(firstAt), y(firstValue), 2.5, 0, 2 * Math.PI);
     ctx.fill();
@@ -606,6 +681,14 @@ function drawChart(chart, now, windowSeconds, online) {
 function renderCharts() {
   if (!session || document.hidden) return;
   const now = serverClock + performance.now();
+  const ventilationByRoom = new Map();
+  for (const device of devices.values()) {
+    if (device.type !== "vent") continue;
+    const tracks = ventilationByRoom.get(device.room) ?? [];
+    const points = device.charts.get("state").points.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]);
+    tracks.push({ points, online: device.status.dataset.state === "online" });
+    ventilationByRoom.set(device.room, tracks);
+  }
   for (const device of devices.values()) {
     if (device.energy?.dayStart != null && now >= device.energy.dayStart + dayMs) {
       device.energy.dayStart = undefined;
@@ -615,7 +698,9 @@ function renderCharts() {
     const bounds = device.card.getBoundingClientRect();
     if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
     for (const chart of device.charts.values()) {
-      drawChart(chart, now, device.type === "imu" ? 15 : 300, device.status.dataset.state === "online");
+      const windowSeconds = chart.windowMinutes ? chart.windowMinutes * 60 : device.type === "imu" ? 15 : 300;
+      const ventTracks = chart.windowMinutes ? ventilationByRoom.get(device.room) : undefined;
+      drawChart(chart, now, windowSeconds, device.status.dataset.state === "online", ventTracks);
     }
   }
 }
@@ -698,6 +783,8 @@ function startStream(client) {
       if (session !== client || generation !== version) return;
       serverClock = snapshot.server_time - performance.now();
       powerOverloadWatts = snapshot.power_overload_watts;
+      co2AlertPpm = snapshot.co2_alert_ppm;
+      ventStaleMs = snapshot.vent_stale_ms;
       ui.prefix.textContent = snapshot.topic_prefix;
       clearDashboard();
       for (const summary of snapshot.devices) {
@@ -755,7 +842,7 @@ ui.login.addEventListener("submit", async event => {
     }
     if (!response.ok) throw new Error("Login request failed");
     const { access_token: token, role } = await response.json();
-    session = { token, role, stream: connect(token) };
+    session = { token, role, stream: connect(token), co2View: new Map() };
     ui.login.reset();
     ui.login.hidden = true;
     ui.session.hidden = false;

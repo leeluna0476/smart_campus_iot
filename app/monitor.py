@@ -15,6 +15,7 @@ from telemetry import Address, Reading, decode, now_ms
 
 log = logging.getLogger(__name__)
 ACK_WAIT_SECONDS = 12
+VENT_STALE_MS = 90_000
 
 
 @dataclass
@@ -32,7 +33,7 @@ class Device:
         if self.connection == "offline":
             return "offline"
         if self.kind != "door":
-            threshold = 90_000 if self.kind == "vent" else 30_000
+            threshold = VENT_STALE_MS if self.kind == "vent" else 30_000
             if at - max(self.last_seen or self.online_since, self.online_since) > threshold:
                 return "stale"
         return "online"

@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 POWER_OVERLOAD_WATTS = 600
+CO2_ALERT_PPM = 2500
 
 
 def check_condition(kind, data):
     if kind == "env" and data["temperature"] >= 30:
         return "overheat", f"Temperature {data['temperature']} °C"
-    if kind == "co2" and data["co2"] >= 2500:
+    if kind == "co2" and data["co2"] >= CO2_ALERT_PPM:
         return "co2_high", f"CO₂ {data['co2']} ppm"
     if kind == "power" and data["power"] >= POWER_OVERLOAD_WATTS:
         return "overload", f"Power {data['power']} W"

@@ -132,14 +132,14 @@ canvas { display: block; width: 100%; height: 145px; }
 .occupancy-crowding { position: absolute; left: var(--occupancy-crowding); transform: translateX(-50%); }
 .occupancy-history { height: 120px; margin-top: .4rem; }
 
-.power-panels {
+.metric-panels {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: .65rem;
   margin-top: .75rem;
 }
 
-.power-panel {
+.metric-panel {
   margin: 0;
   padding: .85rem;
   border: 1px solid #e1e8ee;
@@ -147,7 +147,7 @@ canvas { display: block; width: 100%; height: 145px; }
   background: #f8fafc;
 }
 
-.power-panel-heading {
+.metric-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -158,8 +158,8 @@ canvas { display: block; width: 100%; height: 145px; }
   font-weight: 700;
 }
 
-.power-limit, .power-panel-context { color: #485867; font-size: .72rem; font-weight: 500; }
-.power-limit::before {
+.metric-limit, .power-panel-context { color: #485867; font-size: .72rem; font-weight: 500; }
+.metric-limit::before {
   content: "";
   display: inline-block;
   width: .85rem;
@@ -168,7 +168,7 @@ canvas { display: block; width: 100%; height: 145px; }
   vertical-align: middle;
 }
 
-.power-metric {
+.metric-value {
   margin: .35rem 0 .25rem;
   color: #192f3d;
   font-size: 1.9rem;
@@ -178,8 +178,59 @@ canvas { display: block; width: 100%; height: 145px; }
   line-height: 1.2;
 }
 
-.power-metric [data-overload="true"] { color: #bd5425; }
-.power-unit { color: #485867; font-size: .85rem; letter-spacing: 0; }
+.metric-value [data-alert="true"] { color: #bd5425; }
+.metric-unit { color: #485867; font-size: .85rem; letter-spacing: 0; }
+
+.co2-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem .65rem;
+}
+
+.co2-window {
+  display: inline-flex;
+  gap: .2rem;
+  padding: .2rem;
+  border: 1px solid #d8e2ea;
+  border-radius: .45rem;
+  background: #eef3f7;
+}
+
+.co2-window button {
+  min-height: 1.65rem;
+  padding: .1rem .55rem;
+  border: 1px solid transparent;
+  border-radius: .3rem;
+  background: transparent;
+  color: #485867;
+  cursor: pointer;
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.co2-window button[aria-pressed="true"] {
+  border-color: #b9cedd;
+  background: white;
+  color: #154d76;
+}
+
+.co2-history { height: 170px; margin-top: .25rem; }
+.vent-legend {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  color: #485867;
+  font-size: .72rem;
+}
+.vent-legend::before {
+  content: "";
+  width: .85rem;
+  height: 5px;
+  border-radius: .2rem;
+  background: #238576;
+}
 
 .energy-plot {
   display: grid;

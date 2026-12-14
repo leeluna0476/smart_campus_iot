@@ -14,8 +14,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from alerts import POWER_OVERLOAD_WATTS
-from monitor import Monitor
+from alerts import CO2_ALERT_PPM, POWER_OVERLOAD_WATTS
+from monitor import VENT_STALE_MS, Monitor
 from store import Store
 from telemetry import SQLITE_MAX_INT, SQLITE_MIN_INT, now_ms
 
@@ -198,7 +198,12 @@ async def dashboard(_: CurrentUser, campus: Campus):
     at = now_ms()
     summaries = []
     for device in campus.devices.values():
-        window, limit = (15_000, 128) if device.kind == "imu" else (300_000, 300)
+        if device.kind == "imu":
+            window, limit = 15_000, 128
+        elif device.kind in ("co2", "vent"):
+            window, limit = 1_800_000, 1801
+        else:
+            window, limit = 300_000, 300
         readings = campus.store.latest_readings(
             device.device_id, at - window, limit, include_previous=device.kind in ("door", "occupancy", "vent")
         )
@@ -210,6 +215,8 @@ async def dashboard(_: CurrentUser, campus: Campus):
         "topic_prefix": campus.prefix,
         "server_time": at,
         "power_overload_watts": POWER_OVERLOAD_WATTS,
+        "co2_alert_ppm": CO2_ALERT_PPM,
+        "vent_stale_ms": VENT_STALE_MS,
         "devices": summaries,
         "alerts": campus.store.alerts(latest_limit=100),
     }
