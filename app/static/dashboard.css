@@ -181,6 +181,41 @@ canvas { display: block; width: 100%; height: 145px; }
 .metric-value [data-alert="true"] { color: #bd5425; }
 .metric-unit { color: #485867; font-size: .85rem; letter-spacing: 0; }
 
+.state-panel { display: flex; flex-direction: column; }
+.state-panel canvas { margin: auto 0; }
+
+.state-toggle {
+  min-height: 2rem;
+  padding: .2rem .6rem;
+  border: 1px solid #b9cedd;
+  border-radius: .4rem;
+  background: white;
+  color: #154d76;
+  cursor: pointer;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.state-toggle:hover, .state-toggle[aria-expanded="true"] { background: #eaf2f8; }
+
+.state-readout {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: .55rem;
+  min-height: 3.5rem;
+  color: #485867;
+}
+.state-readout:not([data-state]) { font-size: 1rem; }
+.state-readout[data-state="on"] { color: #17604b; }
+.state-readout[data-state="open"] { color: #865200; }
+.state-readout[data-state]::before {
+  width: .6rem;
+  height: .6rem;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
 .co2-toolbar {
   display: flex;
   align-items: center;

@@ -1,9 +1,7 @@
 "use strict";
 
 const fieldsByType = {
-  door: ["state"],
   imu: ["ax", "ay", "az", "gx", "gy", "gz"],
-  vent: ["state", "power"],
 };
 const envScales = {
   temperature: {
@@ -32,7 +30,10 @@ const envScales = {
     ],
   },
 };
-const stateLabels = { door: ["closed", "open"], vent: ["off", "on"] };
+const stateLabels = {
+  door: { closed: "닫힘", open: "열림" },
+  vent: { off: "꺼짐", on: "켜짐" },
+};
 const alertLabels = {
   overheat: "과열", co2_high: "CO₂ 급증", overload: "전력 과부하",
   over_capacity: "정원 초과", door_open_long: "문 열림 지속", fall: "낙상",
@@ -186,6 +187,43 @@ function addMetricChart(container, field, { title, unit, axisTitle, threshold, t
   chart.readout = node("span", "—");
   metric.append(chart.readout, node("span", ` ${unit}`, "metric-unit"));
   chart.figure.insertBefore(metric, chart.canvas);
+  return chart;
+}
+
+function addStateChart(container, deviceId, labels) {
+  const chart = addChart(container, "state", Object.keys(labels));
+  const { figure, caption, canvas } = chart;
+  figure.className = "metric-panel state-panel";
+  caption.className = "metric-heading";
+  chart.axisTitle = "상태";
+  chart.stateLabels = labels;
+  const title = node("span");
+  const button = node("button", "", "state-toggle");
+  button.type = "button";
+  canvas.id = `state-history-${encodeURIComponent(deviceId)}`;
+  button.setAttribute("aria-controls", canvas.id);
+  caption.replaceChildren(title, button);
+
+  const readout = node("div", "수신 대기", "metric-value state-readout");
+  figure.insertBefore(readout, canvas);
+  chart.stateReadout = readout;
+
+  function showHistory(show) {
+    title.textContent = show ? "상태 이력" : "현재 상태";
+    button.textContent = show ? "현재 상태 보기" : "이력 보기";
+    button.setAttribute("aria-expanded", String(show));
+    readout.hidden = show;
+    canvas.hidden = !show;
+  }
+
+  showHistory(session.stateHistory.has(deviceId));
+  button.addEventListener("click", () => {
+    const show = canvas.hidden;
+    if (show) session.stateHistory.add(deviceId);
+    else session.stateHistory.delete(deviceId);
+    showHistory(show);
+    if (show) renderCharts();
+  });
   return chart;
 }
 
@@ -379,24 +417,29 @@ function updateDevice(summary) {
     const isPower = summary.type === "power";
     const isVent = summary.type === "vent";
     const isCo2 = summary.type === "co2";
-    const chartGroup = node("div", "", isPower || isCo2 ? "metric-panels" : isEnv ? "env-gauges" : "charts");
+    const binaryLabels = stateLabels[summary.type];
+    const hasPowerChart = isPower || isVent;
+    const chartGroup = node("div", "", hasPowerChart || isCo2 || binaryLabels ? "metric-panels" : isEnv ? "env-gauges" : "charts");
     const gauges = isEnv ? Object.fromEntries(Object.entries(envScales).map(([field, scale]) => [
       field, addGauge(chartGroup, scale),
     ])) : null;
     const charts = new Map();
-    if (isPower) {
-      charts.set("power", addMetricChart(chartGroup, "power", {
-        title: "현재 전력", unit: "W", axisTitle: "전력 (W)",
-        threshold: powerOverloadWatts, thresholdName: "과부하 기준",
-      }));
-    } else if (summary.type === "occupancy") {
+    if (summary.type === "occupancy") {
       charts.set("count", addOccupancyChart(chartGroup));
     } else if (isCo2) {
       charts.set("co2", addCo2Chart(chartGroup, summary.device_id));
+    } else if (binaryLabels) {
+      charts.set("state", addStateChart(chartGroup, summary.device_id, binaryLabels));
     } else {
       for (const field of fieldsByType[summary.type] ?? []) {
-        charts.set(field, addChart(chartGroup, field, field === "state" ? stateLabels[summary.type] : null));
+        charts.set(field, addChart(chartGroup, field, null));
       }
+    }
+    if (hasPowerChart) {
+      charts.set("power", addMetricChart(chartGroup, "power", {
+        title: "현재 전력", unit: "W", axisTitle: "전력 (W)",
+        threshold: isPower ? powerOverloadWatts : undefined, thresholdName: "과부하 기준",
+      }));
     }
     const energy = isPower ? addEnergyPanel(chartGroup) : null;
     card.append(header, meta);
@@ -486,11 +529,14 @@ function addReading(reading, device) {
   for (const chart of device.charts.values()) {
     const limit = device.historyLimit;
     if (chart.points.length > limit) chart.points.splice(0, chart.points.length - limit);
-    if (chart.readout || chart.occupancy) {
+    if (chart.stateReadout || chart.readout || chart.occupancy) {
       if (!isLaterReading(reading, chart.latestReading)) continue;
       chart.latestReading = reading;
       if (chart.occupancy) {
         updateOccupancy(chart.occupancy, data);
+      } else if (chart.stateReadout) {
+        chart.stateReadout.textContent = chart.stateLabels[data.state];
+        chart.stateReadout.dataset.state = data.state;
       } else {
         chart.readout.textContent = formatValue(chart.latest);
         chart.readout.dataset.alert = String(chart.threshold != null && chart.latest >= chart.threshold);
@@ -529,7 +575,7 @@ function drawVentilation(ctx, tracks, start, now, x, top) {
 function drawChart(chart, now, windowSeconds, online, ventTracks) {
   const { canvas, unit, field, states, threshold, occupancy, windowMinutes } = chart;
   const stepped = states || occupancy;
-  const minuteAxis = chart.readout || occupancy;
+  const minuteAxis = states || chart.readout || occupancy;
   const showVent = Boolean(ventTracks?.length);
   if (chart.ventLegend) chart.ventLegend.hidden = !showVent;
   const width = canvas.clientWidth;
@@ -550,9 +596,9 @@ function drawChart(chart, now, windowSeconds, online, ventTracks) {
   ctx.textBaseline = "middle";
 
   const start = now - 1000 * windowSeconds;
-  const history = occupancy ? chart.points.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]) : chart.points;
+  const history = stepped ? chart.points.toSorted((a, b) => a[0] - b[0] || a[2] - b[2]) : chart.points;
   const plotPoints = history.filter(([at]) => at >= start);
-  if (!occupancy) plotPoints.sort((a, b) => a[0] - b[0]);
+  if (!stepped) plotPoints.sort((a, b) => a[0] - b[0]);
   if (stepped) {
     const before = history.findLast(([at]) => at < start);
     const recentBaseline = before && (!occupancy || start - before[0] <= 30_000);
@@ -580,7 +626,7 @@ function drawChart(chart, now, windowSeconds, online, ventTracks) {
     }
   }
   const yTicks = states ? [0, 1] : [low, low / 2 + high / 2, high];
-  const yLabels = yTicks.map(value => states ? states[value] : formatValue(value));
+  const yLabels = yTicks.map(value => states ? chart.stateLabels[states[value]] : formatValue(value));
   const left = Math.ceil(Math.max(...yLabels.map(label => ctx.measureText(label).width))) + 8;
   const right = width - 15;
   const top = 24;
@@ -698,6 +744,7 @@ function renderCharts() {
     const bounds = device.card.getBoundingClientRect();
     if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
     for (const chart of device.charts.values()) {
+      if (chart.canvas.hidden) continue;
       const windowSeconds = chart.windowMinutes ? chart.windowMinutes * 60 : device.type === "imu" ? 15 : 300;
       const ventTracks = chart.windowMinutes ? ventilationByRoom.get(device.room) : undefined;
       drawChart(chart, now, windowSeconds, device.status.dataset.state === "online", ventTracks);
@@ -842,7 +889,7 @@ ui.login.addEventListener("submit", async event => {
     }
     if (!response.ok) throw new Error("Login request failed");
     const { access_token: token, role } = await response.json();
-    session = { token, role, stream: connect(token), co2View: new Map() };
+    session = { token, role, stream: connect(token), co2View: new Map(), stateHistory: new Set() };
     ui.login.reset();
     ui.login.hidden = true;
     ui.session.hidden = false;
